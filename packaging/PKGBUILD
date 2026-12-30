@@ -10,6 +10,7 @@ depends=('webkit2gtk-4.1' 'gtk3' 'git' 'xdg-utils' 'libayatana-appindicator' 'gt
 makedepends=('cargo')
 optdepends=('xdotool: computer use on X11'
             'espeak-ng: read replies aloud'
+            'xorg-xprop: blur behind a see-through window'
             'whisper.cpp: voice input (AUR)'
             'bubblewrap: sandboxed commands'
             'socat: sandboxed commands'

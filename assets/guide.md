@@ -74,6 +74,20 @@ them from GitHub (Anthropic's are in `anthropics/skills`) or add a folder. When
 asked to make a skill, write `{SKILLS}/<name>/SKILL.md` with `name` and
 `description` frontmatter; it works in new sessions.
 
+## More things Xenon can do
+- Under each reply: Copy, Copy markdown, Read aloud, Star, Regenerate, time and cost.
+- Ctrl+F finds in a chat; Alt+Up/Down jumps between your messages; Up recalls your last one.
+- Maths (`$x$`, `$$…$$`) and ```mermaid diagrams are drawn.
+- Sidebar: groups with colours and icons (the group's ⋯), ⚡ groups by project, tags (chat ⋯),
+  "Add to current message as context" to bring one chat into another.
+- Microphone button: voice input run on the computer (needs whisper.cpp).
+- Panels at the top right: Changes (side by side, accept or reject), Files (editor, Ctrl+S),
+  Tests (run tests, click a problem to open it), Git (history, branches, review a PR, fix an issue).
+- Settings: theme presets and own colours, fonts, text size, compact, see-through window,
+  mascot outfit, desktop pet, sounds; sandbox, private folders, project rules, a record of
+  what you ran, auto-approval time limit; backup and restore, setup check, log.
+- Usage shows a weekly recap, day streak and badges.
+
 ## Making a plugin and adding it to Xenon
 Plugins are ordinary Claude Code plugins and appear in Settings once installed.
 The user's own plugins live in the local marketplace at `{PLUGINS}`.

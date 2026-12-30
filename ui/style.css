@@ -285,6 +285,26 @@ pre.graph { font-size: 11.5px; }
 .ask .warning { margin: 0 0 8px; color: var(--bad); font-weight: 550; }
 .page textarea.wide.short { min-height: 70px; }
 
+/* ---------- looks and fun ---------- */
+html { background: transparent; }
+body.compact { font-size: 12.5px; }
+body.compact .nav { min-height: 26px; padding-top: 2px; padding-bottom: 2px; }
+body.compact .session .title { padding-top: 2px; padding-bottom: 2px; }
+body.compact .msg { margin-bottom: 9px; }
+body.compact .msg.md { font-size: 13px; line-height: 1.55; }
+body.compact .msg.user { padding: 6px 12px; }
+body.compact .setting, body.compact .card { padding-top: 7px; padding-bottom: 7px; }
+body.compact header { min-height: 38px; padding-top: 4px; padding-bottom: 4px; }
+input[type="color"] { width: 30px; height: 28px; padding: 2px; cursor: pointer; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.stat { padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); }
+.stat b { display: block; font: 400 24px var(--serif); }
+.stat small { color: var(--dim); }
+.badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.badge { padding: 10px 6px; border: 1px solid var(--line); border-radius: var(--r); text-align: center; opacity: .35; filter: grayscale(1); }
+.badge.got { opacity: 1; filter: none; background: var(--card); }
+.badge span { display: block; font-size: 22px; }
+
 /* ---------- composer ---------- */
 #composer-wrap { padding: 4px max(18px, calc(50% - 378px)) 14px; }
 #working { display: flex; align-items: center; gap: 10px; padding: 0 6px 8px; font-size: 13px; color: var(--accent); }

@@ -11,6 +11,7 @@ mod project;
 mod rim;
 mod session;
 mod app_tools;
+mod pet;
 mod safety;
 mod code;
 mod layer_rim;
@@ -71,7 +72,8 @@ fn defaults() -> Map<String, Value> {
         "recent": [], "titles": {}, "tasks": [], "autoBash": false, "blockedCommands": "sudo, rm, mkfs, dd, shutdown, reboot", "displayName": "", "picture": "", "extraModels": [],
         "stars": [], "autoTitle": true, "toured": false, "tags": {},
         "sideBySide": false, "reviewEdits": false, "changeMarkers": true,
-        "sandbox": false, "privateFolders": "", "autoBashMinutes": 0, "autoBashUntil": 0, "monitor": ""
+        "sandbox": false, "privateFolders": "", "autoBashMinutes": 0, "autoBashUntil": 0, "monitor": "",
+        "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false
     }).as_object().cloned().unwrap()
 }
 
@@ -213,6 +215,20 @@ fn screens(app: &AppHandle) -> Value {
         let _ = tx.send(Value::Array(list));
     });
     rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| json!([]))
+}
+
+fn apply_zoom(app: &AppHandle) {
+    let zoom = state(app).get("zoom").as_f64().unwrap_or(1.0).clamp(0.7, 1.6);
+    if let Some(w) = window(app) { let _ = w.set_zoom(zoom); }
+}
+
+/// Ask KDE to blur what is behind a see-through window.
+fn ask_blur() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(2));
+        let property = "_KDE_NET_WM_BLUR_BEHIND_REGION";
+        let _ = std::process::Command::new("xprop").args(["-name", "Xenon", "-f", property, "32c", "-set", property, "0"]).status();
+    });
 }
 
 fn hide_rim(app: &AppHandle) {
@@ -626,6 +642,8 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
             let recolor = patch.contains_key("accent");
             let saved = st.save(patch);
             if recolor { apply_accent(app); }
+            apply_zoom(app);
+            if !st.flag("pet") { let _ = app.run_on_main_thread(pet::hide); }
             saved
         }
         "folder:pick" => {
@@ -749,6 +767,18 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "rules:get" => safety::rules(&st.dir(&plain())?)?,
         "rules:set" => { safety::set_rules(&dir("cwd")?, &a["rules"])?; Value::Null }
         "screen:list" => screens(app),
+        "usage:year" => json!(history::usage_stats(370)),
+        // Sent whenever tasks start or stop.
+        "pet" => {
+            let show = a == true && st.flag("pet");
+            let (handle, color) = (app.clone(), st.text("accent"));
+            let _ = app.run_on_main_thread(move || {
+                if !show { return pet::hide(); }
+                let click = handle.clone();
+                pet::show(&color, move || if let Some(w) = window(&click) { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); });
+            });
+            Value::Null
+        }
 
         "log:read" => json!(app_tools::read_log(&data_dir())),
         "log:ui" => { app_tools::log(&data_dir(), "window", &plain()); Value::Null }
@@ -955,12 +985,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .min_inner_size(780.0, 520.0)
         .disable_drag_drop_handler() // the page handles dragging itself
         .devtools(cfg!(debug_assertions))
+        // Only asked for when you turned it on: some graphics drivers dislike it.
+        .transparent(state(app.handle()).get("opacity").as_u64().unwrap_or(100) < 100)
         // Only the app itself and local preview pages may load.
         .on_navigation(|url| matches!(url.scheme(), "tauri" | "about") || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "tauri.localhost")))
         .on_page_load(move |w, p| {
             if matches!(p.event(), tauri::webview::PageLoadEvent::Started) { *state(w.app_handle()).ready.lock().unwrap() = false; }
         })
         .build()?;
+    apply_zoom(app.handle());
+    if state(app.handle()).flag("blur") && state(app.handle()).get("opacity").as_u64().unwrap_or(100) < 100 { ask_blur(); }
     main.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();

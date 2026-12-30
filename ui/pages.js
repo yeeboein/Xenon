@@ -171,6 +171,7 @@ const Pages = (() => {
       row('Profile picture', 'Uses your system or GitHub picture unless you choose one.',
         button('Choose…', async () => { try { await call('profile:picture'); } catch (e) { toast(String(e)); } await ctx.save({}); await Shell.loadAccount(); }))),
       group('Look',
+        ...Fun.rows(s, ctx, row, () => render('settings')),
       row('Theme', 'Appearance of the app.', theme),
       row('Accent color', 'Blue is the default. Xen, the icons and the computer-use border follow it.', h('div', { class: 'swatches' }, ['#5b93ff', '#8b7cf6', '#2fb8ac', '#46b96b', '#e56aa8', '#e2a03f'].map((c) =>
         h('button', { class: s.accent === c ? 'swatch on' : 'swatch', style: `background:${c}`, title: c, onclick: async () => { await ctx.save({ accent: c }); render('settings'); } }))))),

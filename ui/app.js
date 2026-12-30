@@ -107,6 +107,15 @@ function refresh() {
   Shell.update();
   renderSidebar();
   refreshPanel();
+  updatePet();
+}
+
+let petShown = false;
+function updatePet() {
+  const busy = !!settings.pet && [...open.values()].some((s) => s.running);
+  if (busy === petShown) return;
+  petShown = busy;
+  call('pet', busy);
 }
 
 const shortPath = (p) => (!p || p === settings.home ? 'Home folder' : p.replace(`${settings.home}/`, '~/'));
@@ -373,6 +382,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
   else if (msg.type === 'user') chat.userEcho(msg.message);
   else if (msg.type === 'control_request' && msg.request.subtype === 'can_use_tool') {
     chat.ask(msg.request_id, msg.request);
+    Fun.sound('ask');
     renderSidebar();
   } else if (msg.type === 'control_cancel_request') chat.cancelAsk(msg.request_id);
   else if (msg.type === 'system' && msg.subtype === 'local_command_output') chat.add(chat.text(msg.content));
@@ -386,9 +396,11 @@ window.xenon.on('session:message', ({ key, msg }) => {
     const repeated = Array.isArray(said) && said.some((b) => b.type === 'text' && b.text === msg.result);
     if (msg.is_error && !repeated) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
     Extras.bar(chat, Extras.cost(state, msg));
+    Fun.sound(msg.is_error ? 'fail' : 'done');
     state.window = Math.max(state.window, ...Object.values(msg.modelUsage || {}).map((m) => m.contextWindow || 0));
     loadHistory();
     refresh();
+    updatePet(); // a task in a column you are not looking at
     // Queued messages wait for a person if the task failed or was stopped.
     if (!msg.is_error && msg.subtype === 'success') { drain(state); Organise.autoTitle(state); }
   }
@@ -504,6 +516,7 @@ function applySettings() {
   document.documentElement.style.setProperty('--accent', settings.accent);
   if (term) term.options.theme = { ...term.options.theme, cursor: settings.accent };
   document.documentElement.style.setProperty('--accent-soft', `color-mix(in srgb, ${settings.accent} 13%, transparent)`);
+  Fun.apply(settings);
   $('header .tab[data-panel=cli]').hidden = !settings.showCli;
   if (!settings.showCli && panel === 'cli') setPanel('');
 }

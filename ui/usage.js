@@ -68,5 +68,11 @@ const Usage = (() => {
     session.replaceChildren(...(parts.length ? parts : [h('p', { class: 'dim' }, 'This version of the CLI did not report usage.')]));
   }
 
-  return { page };
+  return {
+    page(...args) {
+      const made = page(...args);
+      Promise.resolve(made).then(() => Fun.recap()).then((section) => args[0].append(section));
+      return made;
+    },
+  };
 })();
