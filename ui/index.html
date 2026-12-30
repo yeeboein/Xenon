@@ -11,13 +11,14 @@
 <aside id="sidebar">
   <div class="brand"><span class="m mood"></span><span>Xenon</span></div>
   <button class="nav" id="new-session"><span class="plus"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>New session <kbd>Ctrl N</kbd></button>
+  <button class="nav" id="search-chats"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4zM9 10.5h6M12 7.5v6"/></svg>Search my chats</button>
   <button class="nav" data-view="chat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg>Code</button>
   <button class="nav" data-view="customize"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM16 13v6M13 16h6"/></svg>Customize</button>
   <button class="nav" id="plugin-store"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16l-1.5 11h-13zM8 9V7a4 4 0 0 1 8 0v2"/></svg>Plugin store</button>
   <button class="nav" data-view="cloud"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.5A3.3 3.3 0 0 0 7 18z"/></svg>Cloud</button>
   <button class="nav" data-view="scheduled"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></svg>Scheduled</button>
   <button class="nav" id="palette-button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20"/></svg>Commands <kbd>Ctrl K</kbd></button>
-  <input id="search" type="search" placeholder="Search sessions">
+  <input id="search" type="search" placeholder="Filter titles">
   <div class="list-head"><span>Groups</span><button class="icon" id="new-group" title="New group">＋</button></div>
   <div id="sessions"></div>
   <button class="nav" id="update" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>Update Xenon</button>
@@ -87,6 +88,7 @@
         </select>
         <input type="range" id="effort-slider" min="0" max="5" step="1" aria-label="Effort">
       </div>
+      <div id="suggestions"></div>
     </div>
   </section>
 
@@ -121,6 +123,7 @@
 <script src="live.js"></script>
 <script src="features.js"></script>
 <script src="shell.js"></script>
+<script src="skills.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -101,7 +101,7 @@ pub fn skills(cwd: Option<&Path>) -> Vec<Value> {
             let file = e.path().join("SKILL.md");
             let Ok(text) = fs::read_to_string(&file) else { continue };
             let description = text.lines().take(40).find_map(|l| l.strip_prefix("description:")).unwrap_or("").trim();
-            out.push(json!({ "name": e.file_name().to_string_lossy(), "scope": scope, "description": description, "file": file }));
+            out.push(json!({ "name": e.file_name().to_string_lossy(), "folder": e.file_name().to_string_lossy(), "scope": scope, "description": description, "file": file }));
         }
     }
     out

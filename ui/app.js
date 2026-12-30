@@ -522,6 +522,10 @@ async function runTask(task) {
 }
 
 $('#new-session').addEventListener('click', newSession);
+$('#search-chats').addEventListener('click', ChatSearch.open);
+// Ideas under the message box on an empty screen.
+$('#suggestions').replaceChildren(...[['Explain this project', 'Explain how this project is put together.'], ['Find a bug', 'Look for a bug in this project and explain it before changing anything.'],
+  ['Make a plugin', 'Make a plugin that '], ['Make a skill', 'Make a skill that ']].map(([label, text]) => h('button', { onclick: () => { input.value = text; autosize(); input.focus(); input.setSelectionRange(text.length, text.length); } }, label)));
 $('#palette-button').addEventListener('click', Palette.toggle);
 $('#usage').addEventListener('click', () => switchView('usage'));
 $('#view-claude').addEventListener('click', () => Live.watch(current));
@@ -587,6 +591,7 @@ document.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (Live.open) { if (e.key === 'Escape') Live.close(); return; }
   if (e.key === 'Escape') { if (!$('#slash').hidden) $('#slash').hidden = true; else stop(); }
+  else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); ChatSearch.open(); }
   else if (ctrl && e.key === 'k') { e.preventDefault(); Palette.toggle(); }
   else if (ctrl && e.key === 'n') { e.preventDefault(); newSession(); }
   else if (ctrl && e.key === 'b') { e.preventDefault(); document.body.classList.toggle('no-sidebar'); }

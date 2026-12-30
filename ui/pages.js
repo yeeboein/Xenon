@@ -89,8 +89,7 @@ const Pages = (() => {
   }
 
   async function skills(body) {
-    const list = await call('ext:skills', ctx.cwd());
-    body.replaceChildren(...(list.length ? list.map((s) => card(s.name, `${s.scope} — ${s.description}`)) : [h('p', { class: 'dim' }, 'No skills found in your personal or project skills folders.')]));
+    body.replaceChildren(Skills.panel(ctx.cwd()));
   }
 
   async function memory(body) {
@@ -148,6 +147,7 @@ const Pages = (() => {
   function settings(root) {
     const s = ctx.settings();
     const row = (label, help, control) => h('div', { class: 'setting' }, h('div', {}, label, h('small', {}, help)), control);
+    const group = (name, ...rows) => h('section', {}, h('h3', {}, name), h('div', { class: 'group-card' }, rows));
     const toggle = (key) => h('input', { type: 'checkbox', checked: s[key], onchange: (e) => ctx.save({ [key]: e.target.checked }) });
     const theme = h('select', { onchange: (e) => ctx.save({ theme: e.target.value }) }, h('option', { value: 'dark' }, 'Dark'), h('option', { value: 'light' }, 'Light'));
     theme.value = s.theme;
@@ -162,33 +162,38 @@ const Pages = (() => {
     };
     loadPlugins().catch((e) => pluginList.replaceChildren(h('p', { class: 'note error' }, String(e))));
     root.append(title('Settings'),
+      group('Account',
       row('Account', who?.loggedIn ? `Signed in${who.email ? ` as ${who.email}` : ''}` : 'Not signed in',
         who?.loggedIn ? button('Sign out', Shell.logout) : button('Log in', Shell.showLogin, 'primary')),
       row('Your name', 'Shown at the bottom of the sidebar.', nameField),
       row('Profile picture', 'Uses your system or GitHub picture unless you choose one.',
-        button('Choose…', async () => { try { await call('profile:picture'); } catch (e) { toast(String(e)); } await ctx.save({}); await Shell.loadAccount(); })),
+        button('Choose…', async () => { try { await call('profile:picture'); } catch (e) { toast(String(e)); } await ctx.save({}); await Shell.loadAccount(); }))),
+      group('Look',
       row('Theme', 'Appearance of the app.', theme),
+      row('Accent color', 'Blue is the default. Xen, the icons and the computer-use border follow it.', h('div', { class: 'swatches' }, ['#5b93ff', '#8b7cf6', '#2fb8ac', '#46b96b', '#e56aa8', '#e2a03f'].map((c) =>
+        h('button', { class: s.accent === c ? 'swatch on' : 'swatch', style: `background:${c}`, title: c, onclick: async () => { await ctx.save({ accent: c }); render('settings'); } }))))),
+      group('What Claude may do',
       row('Computer use', 'Let sessions see your screen and control mouse and keyboard. A blue border shows while it happens; Ctrl+Alt+Esc stops it. Each action still follows the permission mode. Applies to new sessions.', toggle('computerUse')),
       row('Test the computer-use border', 'Shows the border round your screen for five seconds.', button('Test', () => call('rim:test'))),
-      row('Let Claude run Bash commands always (NOT RECOMMENDED)', 'Commands run without asking, with your account’s permissions, including in scheduled tasks. A wrong one can delete files. Plan mode still asks.',
-        h('input', { type: 'checkbox', checked: s.autoBash, onchange: async (e) => { await ctx.save({ autoBash: e.target.checked }); render('settings'); } })),
-      s.autoBash ? row('Blocked commands', 'Separated by commas, such as rm, sudo, git push. Claude is refused these. This catches ordinary use, not a command disguised inside a script, so it is not a safety guarantee. New sessions enforce it most strictly.',
-        h('textarea', { rows: 2, value: s.blockedCommands, onchange: (e) => ctx.save({ blockedCommands: e.target.value }) })) : null,
-      row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
-      row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
-      row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
-      row('Accent color', 'Blue is the default. Xen, the icons and the computer-use border follow it.', h('div', { class: 'swatches' }, ['#5b93ff', '#8b7cf6', '#2fb8ac', '#46b96b', '#e56aa8', '#e2a03f'].map((c) =>
-        h('button', { class: s.accent === c ? 'swatch on' : 'swatch', style: `background:${c}`, title: c, onclick: async () => { await ctx.save({ accent: c }); render('settings'); } })))),
-      row('Usage warning at', 'Notify when this share of a plan limit is used.', h('select', { onchange: (e) => ctx.save({ warnAt: Number(e.target.value) }) },
-        [50, 70, 80, 90, 95].map((n) => h('option', { value: n, selected: n === s.warnAt }, `${n}%`)))),
-      row('Hold scheduled tasks near the limit', 'They run after the limit resets.', toggle('holdTasks')),
-      row('Allow or deny from notifications', 'Buttons on permission notifications, for short commands only. Needs notify-send.', toggle('notifyButtons')),
       row('Pause computer use when I move the mouse', 'Works on X11 and Hyprland.', toggle('pauseOnMouse')),
       row('Apps computer use may control', 'Comma separated window classes, such as firefox, kitty. Empty means any app. Works on X11 and Hyprland. It limits clicks and typing, not commands run in a shell.',
         h('input', { type: 'text', value: s.allowApps, placeholder: 'any', onchange: (e) => ctx.save({ allowApps: e.target.value }) })),
       row('Record computer use for replay', 'Screenshots and typed text are kept on this computer for a week.', toggle('recordReplay')),
+      row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
+      row('Let Claude run Bash commands always (NOT RECOMMENDED)', 'Commands run without asking, with your account’s permissions, including in scheduled tasks. A wrong one can delete files. Plan mode still asks.',
+        h('input', { type: 'checkbox', checked: s.autoBash, onchange: async (e) => { await ctx.save({ autoBash: e.target.checked }); render('settings'); } })),
+      s.autoBash ? row('Blocked commands', 'Separated by commas, such as rm, sudo, git push. Claude is refused these. This catches ordinary use, not a command disguised inside a script, so it is not a safety guarantee. New sessions enforce it most strictly.',
+        h('textarea', { rows: 2, value: s.blockedCommands, onchange: (e) => ctx.save({ blockedCommands: e.target.value }) })) : null),
+      group('App',
+      row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
+      row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
+      row('Usage warning at', 'Notify when this share of a plan limit is used.', h('select', { onchange: (e) => ctx.save({ warnAt: Number(e.target.value) }) },
+        [50, 70, 80, 90, 95].map((n) => h('option', { value: n, selected: n === s.warnAt }, `${n}%`)))),
+      row('Hold scheduled tasks near the limit', 'They run after the limit resets.', toggle('holdTasks')),
+      row('Allow or deny from notifications', 'Buttons on permission notifications, for short commands only. Needs notify-send.', toggle('notifyButtons')),
       row('CLI command', 'Name or full path of the command line tool.', bin),
-      row('Full terminal interface', 'For any command the graphical view does not cover.', button('Open', () => ctx.terminal('cli'))),
+      row('Full terminal interface', 'For any command the graphical view does not cover.', button('Open', () => ctx.terminal('cli')))),
+      h('h3', {}, 'Skills'), Skills.panel(ctx.cwd()),
       h('h3', {}, 'Plugins'), pluginList, h('div', { class: 'form' }, button('Open the plugin store', openStore)),
       h('h3', {}, 'Saved prompts'),
       ...(s.prompts.length ? s.prompts.map((p) => card(p.name, p.text.slice(0, 160), button('Delete', async () => { await ctx.save({ prompts: s.prompts.filter((x) => x.id !== p.id) }); render('settings'); }, 'danger')))

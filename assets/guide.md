@@ -46,6 +46,7 @@ Replies render markdown: headings, lists, tables, links and highlighted code.
 - Top right tabs: Changes (diff, comments, commit, push, pull request), Files,
   Preview (local web app, with screenshot to chat), Replay (computer use),
   Terminal (Ctrl+`).
+- **Search my chats** (sidebar, Ctrl+Shift+F) searches inside every saved chat.
 - **Ctrl+K** opens the command palette: compare models, export chat, saved prompts.
 - Under each message: undo file changes, edit and retry.
 - Sidebar: sessions sit in **Uncategorised** until moved. Press **+** beside Groups
@@ -66,6 +67,12 @@ Replies render markdown: headings, lists, tables, links and highlighted code.
 Settings has **Let Claude run Bash commands always (NOT RECOMMENDED)**, off by
 default, with a list of blocked commands. If a command is refused as blocked,
 tell the user; never work around it, and never change that setting yourself.
+
+## Skills
+Settings has a **Skills** section: make one with Claude, paste skill code, get
+them from GitHub (Anthropic's are in `anthropics/skills`) or add a folder. When
+asked to make a skill, write `{SKILLS}/<name>/SKILL.md` with `name` and
+`description` frontmatter; it works in new sessions.
 
 ## Making a plugin and adding it to Xenon
 Plugins are ordinary Claude Code plugins and appear in Settings once installed.

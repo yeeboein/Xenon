@@ -9,7 +9,7 @@ const REPO: &str = "https://github.com/yeeboein/Xenon.git";
 
 /// The guide every session is given, so questions about Xenon get real answers.
 pub fn guide(plugins: &Path) -> String {
-    include_str!("../assets/guide.md").replace("{PLUGINS}", &plugins.to_string_lossy())
+    include_str!("../assets/guide.md").replace("{PLUGINS}", &plugins.to_string_lossy()).replace("{SKILLS}", &crate::skills::dir().to_string_lossy())
 }
 
 pub fn ensure_marketplace(plugins: &Path) {
@@ -102,7 +102,7 @@ pub fn new_project(name: &str) -> Result<PathBuf, String> {
 }
 
 /// Accept `owner/repo` or an https or ssh address, and nothing git would run as a command.
-fn clone_url(source: &str) -> Result<String, String> {
+pub fn clone_url(source: &str) -> Result<String, String> {
     let s = source.trim().trim_end_matches('/');
     let plain = |p: &str| !p.is_empty() && !p.starts_with(['-', '.']) && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     if ["https://", "ssh://", "git@"].iter().any(|p| s.starts_with(p)) && !s.contains(char::is_whitespace) { return Ok(s.to_string()); }

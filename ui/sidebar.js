@@ -99,7 +99,7 @@ const Sidebar = (() => {
       oncontextmenu: (e) => { e.preventDefault(); itemMenu(e.currentTarget, item); },
     },
     state?.chat.asks.size ? h('span', { class: 'dot wait', title: 'Waiting for you' }) : state?.running ? h('span', { class: 'dot', title: 'Working' }) : null,
-    h('button', { title: `${item.title}\n${item.cwd}`, 'data-id': item.id, onclick: (e) => (e.ctrlKey ? ctx.openColumn(item) : open()) }, item.title),
+    h('button', { class: 'title', title: `${item.title}\n${item.cwd}`, 'data-id': item.id, onclick: (e) => (e.ctrlKey ? ctx.openColumn(item) : open()) }, item.title),
     h('button', { class: 'act', title: 'More', onclick: (e) => { e.stopPropagation(); itemMenu(e.currentTarget, item); } }, '⋯'));
   }
 

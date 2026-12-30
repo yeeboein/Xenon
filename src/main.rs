@@ -8,6 +8,7 @@ mod linux;
 mod project;
 mod rim;
 mod session;
+mod skills;
 mod terminal;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -216,6 +217,7 @@ fn watch_activity(app: AppHandle) {
 }
 
 fn plugins_dir() -> PathBuf { data_dir().join("plugins") }
+fn skill_cache() -> PathBuf { xdg("XDG_CACHE_HOME", ".cache").join("xenon/skills") }
 fn replay_dir() -> PathBuf { data_dir().join("replay") }
 fn resume_file(key: &str) -> PathBuf { data_dir().join(format!("resume-{}", file_name(key))) }
 
@@ -724,6 +726,22 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "ext:mcp" => extensions::mcp_list(&bin(), &st.dir(&plain())?),
         "ext:mcpAdd" => extensions::mcp_add(&bin(), &a["server"], &dir("cwd")?)?,
         "ext:mcpRemove" => extensions::mcp_remove(&bin(), &s("name"), &dir("cwd")?)?,
+        "skill:dir" => json!(skills::dir()),
+        "skill:read" => json!(fs::read_to_string(skills::own(&skills::dir(), &plain())?.join("SKILL.md")).map_err(io)?),
+        "skill:save" => json!(skills::save(&skills::dir(), &s("name"), &s("text"), a["replace"] == true)?),
+        "skill:remove" => {
+            trash::delete(skills::own(&skills::dir(), &plain())?).map_err(|e| e.to_string())?;
+            Value::Null
+        }
+        "skill:fetch" => json!(skills::fetch(&plain(), &skill_cache())?),
+        "skill:scan" => json!(skills::find(&st.dir(&plain())?)),
+        "skill:install" => {
+            // Only from a download, or a folder you chose.
+            let from = PathBuf::from(plain()).canonicalize().map_err(io)?;
+            let chosen = st.roots.lock().unwrap().iter().filter(|r| **r != home()).any(|r| from.starts_with(r));
+            if !chosen && !skill_cache().canonicalize().is_ok_and(|c| from.starts_with(c)) { return Err("Pick that folder first".into()); }
+            json!(skills::install(&skills::dir(), &from)?)
+        }
         "ext:skills" => {
             let cwd = if plain().is_empty() { None } else { Some(st.dir(&plain())?) };
             json!(extensions::skills(cwd.as_deref()))
