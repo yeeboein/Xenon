@@ -1,5 +1,4 @@
-node_modules/
+target/
 pkg/
 *.pkg.tar.*
-dist/
-__pycache__/
+/gen/

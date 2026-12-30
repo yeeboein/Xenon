@@ -231,6 +231,7 @@ const Palette = (() => {
     const action = (label, run, detail = '') => ({ label, run, detail });
     return [
       action('New session', newSession, 'Ctrl+N'),
+      current && action('View Claude: watch it work', () => Live.watch(current)),
       action('Open folder…', pickFolder),
       action('Compare two models', compareDialog),
       action('Grab a screen region', () => call('region:grab'), 'Ctrl+Alt+S'),
@@ -304,7 +305,7 @@ function updateMood() {
   const working = states.filter((s) => s.running && !s.chat.asks.size).length;
   const blink = working && Date.now() % 3000 < 300;
   const mood = waiting ? 'mascot-alert' : blink || (!working && Date.now() - lastActivity > 5 * 60e3) ? 'mascot-sleep' : 'mascot';
-  for (const img of $$('.mood')) if (img.getAttribute('src') !== `${mood}.svg`) img.setAttribute('src', `${mood}.svg`);
+  for (const el of $$('.mood')) if (el.dataset.mood !== mood) el.dataset.mood = mood;
   const key = `${working}:${waiting}:${JSON.stringify(settings?.limits || null)}`;
   if (settings && key !== lastStatus) { lastStatus = key; call('status:set', { working, waiting }); }
 }

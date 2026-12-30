@@ -194,6 +194,7 @@ class Chat {
           h('button', { class: 'danger', onclick: () => deny(plan ? 'Keep planning.' : 'The user denied this action.') }, plan ? 'Keep planning' : 'Deny')));
     }
     card.decide = (ok) => (ok ? allow(req.input) : deny('The user denied this action.'));
+    card.toolUse = req.tool_use_id;
     this.asks.set(requestId, card);
     this.stick = true;
     this.add(card);

@@ -27,6 +27,7 @@ function newState(cwd, extra = {}) {
 function answer(chat, requestId, response) {
   call('session:respond', { key: chat.key, requestId, response });
   renderSidebar();
+  Live.refresh();
 }
 
 async function ensureProcess(state) {
@@ -177,8 +178,10 @@ async function addFiles(files) {
       const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
       attachments.push({ name: file.name || 'pasted image', image: { type: 'image', source: { type: 'base64', media_type: file.type, data: url.split(',')[1] } } });
     } else {
-      const path = window.xenon.pathFor(file);
-      if (path) attachments.push({ name: file.name, path });
+      if (file.size > 20e6) { toast(`${file.name} is too large to drop here. Use the attach button.`); continue; }
+      const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
+      const path = await call('files:stash', { name: file.name, data: url.split(',')[1] });
+      attachments.push({ name: file.name, path });
     }
   }
   renderChips();
@@ -327,6 +330,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
   if (!state) return;
   const chat = state.chat;
   Cli.message(state, msg);
+  Live.message(state, msg);
   if (msg.type === 'assistant' && !msg.parent_tool_use_id && msg.message.usage) {
     const u = msg.message.usage;
     state.context = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.output_tokens || 0);
@@ -383,7 +387,7 @@ const termId = 'main';
 
 function ensureTerm() {
   if (term) return;
-  term = new Terminal({ fontFamily: '"JetBrains Mono", "Noto Sans Mono", monospace', fontSize: 13, cursorBlink: true, theme: { background: '#161618', cursor: '#5b93ff' } });
+  term = new Terminal({ fontFamily: '"JetBrains Mono", "Noto Sans Mono", monospace', fontSize: 13, cursorBlink: true, theme: { background: '#161618', cursor: settings.accent } });
   fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($('#term'));
@@ -484,6 +488,7 @@ async function exportItem(item) {
 function applySettings() {
   document.documentElement.dataset.theme = settings.theme;
   document.documentElement.style.setProperty('--accent', settings.accent);
+  if (term) term.options.theme = { ...term.options.theme, cursor: settings.accent };
   document.documentElement.style.setProperty('--accent-soft', `color-mix(in srgb, ${settings.accent} 13%, transparent)`);
   $('header .tab[data-panel=cli]').hidden = !settings.showCli;
   if (!settings.showCli && panel === 'cli') setPanel('');
@@ -505,6 +510,8 @@ async function pickFolder() {
 $('#new-session').addEventListener('click', newSession);
 $('#palette-button').addEventListener('click', Palette.toggle);
 $('#usage').addEventListener('click', () => switchView('usage'));
+$('#view-claude').addEventListener('click', () => Live.watch(current));
+$('#watch-working').addEventListener('click', () => Live.watch(current));
 $$('.nav[data-view]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
 $$('header .tab').forEach((b) => b.addEventListener('click', () => setPanel(panel === b.dataset.panel ? '' : b.dataset.panel)));
 $('#toggle-sidebar').addEventListener('click', () => document.body.classList.toggle('no-sidebar'));
@@ -564,6 +571,7 @@ for (const type of ['dragover', 'drop']) {
 document.addEventListener('keydown', (e) => {
   if (e.target.closest('#term, #cli, .group-name')) return;
   const ctrl = e.ctrlKey || e.metaKey;
+  if (Live.open) { if (e.key === 'Escape') Live.close(); return; }
   if (e.key === 'Escape') { if (!$('#slash').hidden) $('#slash').hidden = true; else stop(); }
   else if (ctrl && e.key === 'k') { e.preventDefault(); Palette.toggle(); }
   else if (ctrl && e.key === 'n') { e.preventDefault(); newSession(); }

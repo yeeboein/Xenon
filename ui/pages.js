@@ -139,7 +139,7 @@ const Pages = (() => {
       row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
       row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
       row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
-      row('Accent color', 'Blue is the default.', h('div', { class: 'swatches' }, ['#5b93ff', '#8b7cf6', '#2fb8ac', '#46b96b', '#e56aa8', '#e2a03f'].map((c) =>
+      row('Accent color', 'Blue is the default. Xen, the icons and the computer-use border follow it.', h('div', { class: 'swatches' }, ['#5b93ff', '#8b7cf6', '#2fb8ac', '#46b96b', '#e56aa8', '#e2a03f'].map((c) =>
         h('button', { class: s.accent === c ? 'swatch on' : 'swatch', style: `background:${c}`, title: c, onclick: async () => { await ctx.save({ accent: c }); render('settings'); } })))),
       row('Usage warning at', 'Notify when this share of a plan limit is used.', h('select', { onchange: (e) => ctx.save({ warnAt: Number(e.target.value) }) },
         [50, 70, 80, 90, 95].map((n) => h('option', { value: n, selected: n === s.warnAt }, `${n}%`)))),

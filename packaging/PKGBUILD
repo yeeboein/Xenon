@@ -1,46 +1,56 @@
 # Maintainer: yeeboein
 pkgname=xenon-git
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Desktop GUI for the claude command line"
-arch=('any')
+arch=('x86_64' 'aarch64')
 url="https://github.com/yeeboein/Xenon"
 license=('custom')
-depends=('electron' 'git' 'python')
-makedepends=('npm')
+depends=('webkit2gtk-4.1' 'gtk3' 'git' 'xdg-utils' 'libayatana-appindicator')
+makedepends=('cargo')
 optdepends=('xdotool: computer use on X11'
             'maim: screenshots on X11'
             'grim: screenshots on wlroots Wayland'
+            'slurp: grab a screen region on Wayland'
             'ydotool: computer use on Wayland'
             'wtype: typing on wlroots Wayland'
             'imagemagick: smaller screenshots'
-            'slurp: grab a screen region on Wayland'
-            'libnotify: allow or deny from notifications'
+            'libnotify: notifications, with allow and deny buttons'
             'github-cli: create pull requests'
             'fuzzel: ask from the launcher')
 provides=('xenon')
 conflicts=('xenon')
+options=('!lto' '!debug')
 source=('xenon::git+https://github.com/yeeboein/Xenon.git')
 sha256sums=('SKIP')
 
 pkgver() {
   cd xenon
-  printf '0.1.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf '0.2.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd xenon
+  cargo fetch --locked
 }
 
 build() {
   cd xenon
-  npm ci --omit=dev --ignore-scripts --cache "$srcdir/npm-cache"
+  cargo build --release --frozen
+}
+
+check() {
+  cd xenon
+  cargo test --release --frozen
 }
 
 package() {
   cd xenon
-  install -d "$pkgdir/usr/lib/xenon"
-  cp -r package.json src assets node_modules "$pkgdir/usr/lib/xenon/"
-  install -Dm755 packaging/xenon "$pkgdir/usr/bin/xenon"
+  install -Dm755 target/release/xenon "$pkgdir/usr/bin/xenon"
   install -Dm755 packaging/xenon-ask "$pkgdir/usr/bin/xenon-ask"
   install -Dm755 packaging/xenon-waybar "$pkgdir/usr/bin/xenon-waybar"
   install -Dm644 packaging/xenon.desktop "$pkgdir/usr/share/applications/xenon.desktop"
   install -Dm644 assets/xenon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/xenon.svg"
   install -Dm644 assets/xenon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/xenon.png"
+  install -Dm644 ui/vendor/LICENSES.txt "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY"
 }

@@ -1,0 +1,834 @@
+//! Xenon: a desktop GUI for the `claude` command line. The interface lives in ui/;
+//! this is everything behind it.
+mod computer;
+mod extensions;
+mod history;
+mod linux;
+mod project;
+mod rim;
+mod session;
+mod terminal;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use chrono::{Datelike, Local, TimeZone, Timelike};
+use gtk::prelude::*;
+use serde_json::{json, Map, Value};
+use session::{Event, Options, Session};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+const STOP_KEY: &str = "Ctrl+Alt+Escape";
+
+pub fn home() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()) }
+fn xdg(var: &str, fallback: &str) -> PathBuf {
+    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(fallback))
+}
+fn data_dir() -> PathBuf { xdg("XDG_CONFIG_HOME", ".config").join("Xenon") }
+fn millis() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+fn file_name(s: &str) -> String { Path::new(s).file_name().and_then(|n| n.to_str()).filter(|n| *n != "..").unwrap_or("_").to_string() }
+
+#[derive(Default)]
+struct State {
+    settings: Mutex<Map<String, Value>>,
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+    terms: Mutex<HashMap<String, (u64, terminal::Term)>>,
+    roots: Mutex<HashSet<PathBuf>>,
+    offered: Mutex<HashMap<String, i32>>,
+    warned: Mutex<HashSet<String>>,
+    in_use: Mutex<HashSet<String>>,
+    pending: Mutex<Option<Value>>,
+    ready: Mutex<bool>,
+}
+
+// ---------- settings ----------
+
+fn defaults() -> Map<String, Value> {
+    json!({
+        "theme": "dark", "bin": "claude", "model": "", "effort": "", "mode": "default", "allowBypass": false,
+        "computerUse": false, "closeToTray": true, "showCli": false, "accent": "#5b93ff", "warnAt": 80, "holdTasks": true,
+        "notifyButtons": true, "pauseOnMouse": true, "allowApps": "", "recordReplay": true, "prompts": [], "pinned": [],
+        "previewUrl": "http://localhost:3000", "groupBy": "date", "groups": [], "sessionGroup": {}, "limits": null,
+        "recent": [], "titles": {}, "tasks": []
+    }).as_object().cloned().unwrap()
+}
+
+impl State {
+    fn get(&self, key: &str) -> Value { self.settings.lock().unwrap().get(key).cloned().unwrap_or(Value::Null) }
+    fn flag(&self, key: &str) -> bool { self.get(key) == true }
+    fn text(&self, key: &str) -> String { self.get(key).as_str().unwrap_or("").to_string() }
+
+    fn save(&self, patch: Map<String, Value>) -> Value {
+        let mut settings = self.settings.lock().unwrap();
+        settings.extend(patch);
+        let file = data_dir().join("settings.json");
+        let _ = fs::create_dir_all(data_dir());
+        if fs::write(file.with_extension("tmp"), serde_json::to_string_pretty(&*settings).unwrap_or_default()).is_ok() {
+            let _ = fs::rename(file.with_extension("tmp"), file);
+        }
+        Value::Object(settings.clone())
+    }
+    fn set(&self, key: &str, value: Value) { self.save(Map::from_iter([(key.to_string(), value)])); }
+
+    /// Folders the user picked, or found in their session history.
+    fn trust(&self, dir: &str) {
+        if !dir.is_empty() { self.roots.lock().unwrap().insert(PathBuf::from(dir)); }
+    }
+    fn dir(&self, dir: &str) -> Result<PathBuf, String> {
+        if dir.is_empty() { return Ok(home()); }
+        let full = PathBuf::from(dir);
+        if self.roots.lock().unwrap().contains(&full) && full.is_dir() { Ok(full) } else { Err(format!("Folder not available: {dir}")) }
+    }
+    fn inside(&self, root: &str, file: &str) -> Result<PathBuf, String> {
+        let base = self.dir(root)?.canonicalize().map_err(|e| e.to_string())?;
+        let full = base.join(file).canonicalize().map_err(|e| e.to_string())?;
+        if full.starts_with(&base) { Ok(full) } else { Err("outside the project folder".into()) }
+    }
+
+    /// Highest usage among limit windows that have not reset yet, as a percentage.
+    fn limit_used(&self) -> Option<f64> {
+        let now = millis() as f64 / 1000.0;
+        self.get("limits").as_object()?.values()
+            .filter(|w| w["resetsAt"].as_f64().map_or(true, |r| r > now))
+            .filter_map(|w| w["utilization"].as_f64())
+            .map(|u| u * 100.0)
+            .reduce(f64::max)
+    }
+}
+
+// ---------- window and events ----------
+
+fn state(app: &AppHandle) -> tauri::State<'_, State> { app.state::<State>() }
+fn emit(app: &AppHandle, channel: &str, data: Value) { let _ = app.emit_to("main", channel, data); }
+fn window(app: &AppHandle) -> Option<WebviewWindow> { app.get_webview_window("main") }
+fn show_window(app: &AppHandle) {
+    if let Some(w) = window(app) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+fn focused(app: &AppHandle) -> bool { window(app).and_then(|w| w.is_focused().ok()).unwrap_or(false) }
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    if !focused(app) { linux::notify(title, body); }
+}
+
+fn icon(app: &AppHandle) -> tauri::image::Image<'static> {
+    tauri::image::Image::new_owned(linux::icon_rgba(linux::parse_color(&state(app).text("accent")), 180), 180, 180)
+}
+
+/// Repaint everything outside the web view that shows the mascot.
+fn apply_accent(app: &AppHandle) {
+    if let Some(w) = window(app) { let _ = w.set_icon(icon(app)); }
+    if let Some(tray) = app.tray_by_id("tray") { let _ = tray.set_icon(Some(icon(app))); }
+    linux::launcher_icon(&xdg("XDG_DATA_HOME", ".local/share"), &state(app).text("accent"));
+}
+
+// ---------- computer use ----------
+
+// Popup windows cannot be placed on native Wayland, so the border needs X11 or XWayland.
+fn rim_supported() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_none() || std::env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"))
+}
+
+fn interrupt_in_use(app: &AppHandle) {
+    let keys: Vec<String> = state(app).in_use.lock().unwrap().iter().cloned().collect();
+    for key in keys {
+        if let Some(s) = state(app).sessions.lock().unwrap().get(&key).cloned() {
+            std::thread::spawn(move || s.control(json!({ "subtype": "interrupt" })));
+        }
+        released(app, &key);
+    }
+}
+
+fn in_use(app: &AppHandle, key: &str) {
+    emit(app, "computer:active", json!({ "key": key, "active": true }));
+    let first = {
+        let st = state(app);
+        let mut set = st.in_use.lock().unwrap();
+        let first = set.is_empty();
+        set.insert(key.to_string());
+        first
+    };
+    if !first { return; }
+    if !rim_supported() { return notify(app, "Xenon", "Xenon is using your computer."); }
+    let (handle, color) = (app.clone(), state(app).text("accent"));
+    let _ = app.run_on_main_thread(move || {
+        let stop = handle.clone();
+        rim::show(&color, move || interrupt_in_use(&stop));
+    });
+    let _ = app.global_shortcut().on_shortcut(STOP_KEY, |app, _, e| {
+        if e.state == ShortcutState::Pressed { interrupt_in_use(app); }
+    });
+}
+
+fn released(app: &AppHandle, key: &str) {
+    emit(app, "computer:active", json!({ "key": key, "active": false }));
+    let empty = {
+        let st = state(app);
+        let mut set = st.in_use.lock().unwrap();
+        if !set.remove(key) { return; }
+        set.is_empty()
+    };
+    if empty {
+        let _ = app.run_on_main_thread(rim::hide);
+        let _ = app.global_shortcut().unregister(STOP_KEY);
+    }
+}
+
+/// The computer-use server touches a file named after the session on every action.
+fn watch_activity(app: AppHandle) {
+    let dir = data_dir().join("activity");
+    let _ = fs::create_dir_all(&dir);
+    let mut seen: HashMap<String, SystemTime> = HashMap::new();
+    let started = SystemTime::now();
+    std::thread::spawn(move || loop {
+        for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(modified) = e.metadata().and_then(|m| m.modified()) else { continue };
+            let key = e.file_name().to_string_lossy().into_owned();
+            let fresh = modified > *seen.get(&key).unwrap_or(&started);
+            seen.insert(key.clone(), modified);
+            if fresh && state(&app).sessions.lock().unwrap().contains_key(&key) { in_use(&app, &key); }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    });
+}
+
+fn replay_dir() -> PathBuf { data_dir().join("replay") }
+fn resume_file(key: &str) -> PathBuf { data_dir().join(format!("resume-{}", file_name(key))) }
+
+/// Replays hold screenshots, so they are only kept for a week.
+fn prune_replays() {
+    for e in fs::read_dir(replay_dir()).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m.elapsed().is_ok_and(|a| a.as_secs() > 7 * 86400));
+        if old { let _ = fs::remove_dir_all(e.path()); }
+    }
+}
+
+fn list_replays() -> Vec<Value> {
+    let mut runs: Vec<(u64, Value)> = fs::read_dir(replay_dir()).into_iter().flatten().flatten().filter_map(|e| {
+        let text = fs::read_to_string(e.path().join("log.jsonl")).ok()?;
+        let mut steps: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        steps.drain(..steps.len().saturating_sub(200));
+        let at = steps.first()?["t"].as_u64().unwrap_or(0);
+        Some((at, json!({ "run": e.file_name().to_string_lossy(), "steps": steps })))
+    }).collect();
+    runs.sort_by(|a, b| b.0.cmp(&a.0));
+    runs.into_iter().take(10).map(|r| r.1).collect()
+}
+
+// ---------- sessions ----------
+
+fn warn_usage(app: &AppHandle, windows: &Value) {
+    let warn_at = state(app).get("warnAt").as_f64().unwrap_or(80.0);
+    for (name, w) in windows.as_object().into_iter().flatten() {
+        let pct = w["utilization"].as_f64().unwrap_or(0.0) * 100.0;
+        if pct < warn_at || !state(app).warned.lock().unwrap().insert(format!("{name}:{}", w["resetsAt"])) { continue; }
+        let text = format!("{}% of your {} limit is used.", pct.round(), name.replace('_', " "));
+        emit(app, "app:warning", json!(text));
+        linux::notify("Xenon usage", &text);
+    }
+}
+
+fn withdraw(app: &AppHandle, request: &str) {
+    if let Some(pid) = state(app).offered.lock().unwrap().remove(request) {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
+/// Offer Allow and Deny on the notification. Returns false if it must be answered in the app.
+fn offer_buttons(app: &AppHandle, key: &str, msg: &Value) -> bool {
+    let req = &msg["request"];
+    let tool = req["tool_name"].as_str().unwrap_or("");
+    let summary = ["command", "file_path", "url"].iter().find_map(|k| req["input"][k].as_str()).unwrap_or("");
+    // Anything too long to read in full must be approved in the app.
+    if !state(app).flag("notifyButtons") || focused(app) || ["AskUserQuestion", "ExitPlanMode"].contains(&tool)
+        || summary.is_empty() || summary.len() > 180 || summary.contains('\n') || !linux::has("notify-send") { return false; }
+    let body = summary.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let (handle, key, id) = (app.clone(), key.to_string(), msg["request_id"].as_str().unwrap_or("").to_string());
+    let request = id.clone();
+    let Some(pid) = linux::ask_notification(&format!("Allow {tool}?"), &body, move |allow| {
+        state(&handle).offered.lock().unwrap().remove(&request);
+        emit(&handle, "notify:answer", json!({ "key": key, "requestId": request, "allow": allow }));
+    }) else { return false };
+    state(app).offered.lock().unwrap().insert(id, pid);
+    true
+}
+
+fn on_message(app: &AppHandle, key: &str, msg: Value) {
+    let st = state(app);
+    let kind = msg["type"].as_str().unwrap_or("").to_string();
+    if kind == "system" && msg["subtype"] == "init" { st.trust(msg["cwd"].as_str().unwrap_or("")); } // worktrees get their own folder
+    emit(app, "session:message", json!({ "key": key, "msg": msg }));
+    match kind.as_str() {
+        "result" => {
+            released(app, key);
+            notify(app, "Xenon", "Your task has finished.");
+        }
+        "rate_limit_event" => {
+            let windows = &msg["rate_limit_info"]["unifiedWindows"];
+            if windows.is_object() {
+                st.set("limits", windows.clone());
+                warn_usage(app, windows);
+            }
+        }
+        "control_request" if !offer_buttons(app, key, &msg) => notify(app, "Xenon needs you", "A permission request is waiting."),
+        "control_cancel_request" => withdraw(app, msg["request_id"].as_str().unwrap_or("")),
+        _ => {}
+    }
+}
+
+fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
+    let st = state(app);
+    let get = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    let key = file_name(&get("key"));
+    if let Some(old) = st.sessions.lock().unwrap().remove(&key) { old.kill(); }
+    let mcp_config = st.flag("computerUse").then(|| {
+        let mut env = json!({
+            "XENON_ACTIVITY": data_dir().join("activity").join(&key),
+            "XENON_RESUME": resume_file(&key),
+            "XENON_PAUSE_ON_MOUSE": if st.flag("pauseOnMouse") { "1" } else { "0" },
+            "XENON_ALLOW_APPS": st.text("allowApps"),
+        });
+        if st.flag("recordReplay") { env["XENON_REPLAY"] = json!(replay_dir().join(&key)); }
+        let exe = std::env::current_exe().unwrap_or_else(|_| "xenon".into());
+        json!({ "mcpServers": { "computer": { "command": exe, "args": ["--computer-mcp"], "env": env } } })
+    });
+    let options = Options {
+        bin: st.text("bin"),
+        cwd: st.dir(&get("cwd"))?,
+        mode: get("mode"),
+        model: get("model"),
+        effort: get("effort"),
+        resume: get("resume"),
+        resume_at: get("resumeAt"),
+        worktree: a["worktree"] == true,
+        allow_bypass: st.flag("allowBypass"),
+        mcp_config,
+    };
+    let (handle, id) = (app.clone(), key.clone());
+    // The reader thread must not look this session up before it has been stored.
+    let mut sessions = st.sessions.lock().unwrap();
+    let me: Arc<Mutex<std::sync::Weak<Session>>> = Arc::default();
+    let mine = me.clone();
+    let session = Session::start(options, move |event| match event {
+        Event::Message(msg) => on_message(&handle, &id, msg),
+        Event::Exit { code, detail } => {
+            let st = state(&handle);
+            let mut all = st.sessions.lock().unwrap();
+            if all.get(&id).is_some_and(|s| std::ptr::eq(Arc::as_ptr(s), mine.lock().unwrap().as_ptr())) {
+                all.remove(&id);
+                drop(all);
+                released(&handle, &id);
+            } else {
+                return; // replaced by a newer process
+            }
+            emit(&handle, "session:exit", json!({ "key": id, "code": code, "detail": detail }));
+        }
+    })?;
+    *me.lock().unwrap() = Arc::downgrade(&session);
+    sessions.insert(key.clone(), session.clone());
+    drop(sessions);
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        if let Ok(info) = session.control(json!({ "subtype": "initialize" })) {
+            emit(&handle, "session:ready", json!({ "key": key, "info": info }));
+        }
+    });
+    Ok(Value::Null)
+}
+
+// ---------- terminal, dialogs, actions ----------
+
+fn open_term(app: &AppHandle, a: &Value) -> Result<Value, String> {
+    let st = state(app);
+    let get = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    let (id, kind, value, bin) = (get("id"), get("kind"), get("value"), st.text("bin"));
+    let cmd: Vec<String> = match kind.as_str() {
+        "login" => vec![bin, "auth".into(), "login".into()],
+        "cli" => vec![bin],
+        "cloud" if value.starts_with('-') => return Err("Description cannot start with \"-\"".into()),
+        "cloud" => [vec![bin, "--cloud".into()], if value.is_empty() { vec![] } else { vec![value] }].concat(),
+        "teleport" => vec![bin, "--teleport".into()],
+        _ => vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())],
+    };
+    let cwd = st.dir(&get("cwd"))?;
+    st.terms.lock().unwrap().remove(&id);
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let (out, done, i, j) = (app.clone(), app.clone(), id.clone(), id.clone());
+    let term = terminal::Term::open(&cmd, &cwd,
+        move |data| emit(&out, "term:data", json!({ "id": i, "data": data })),
+        move |code| {
+            // Only the terminal still on screen may report that it ended.
+            if state(&done).terms.lock().unwrap().get(&j).is_some_and(|t| t.0 == serial) {
+                emit(&done, "term:exit", json!({ "id": j, "code": code }));
+            }
+        })?;
+    st.terms.lock().unwrap().insert(id, (serial, term));
+    Ok(Value::Null)
+}
+
+/// Show a GTK file chooser and wait for the answer.
+fn choose(app: &AppHandle, action: gtk::FileChooserAction, multiple: bool, save_name: Option<String>) -> Vec<PathBuf> {
+    let (tx, rx) = channel();
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let parent = window(&handle).and_then(|w| w.gtk_window().ok());
+        let dialog = gtk::FileChooserNative::new(None, parent.as_ref(), action, None, None);
+        dialog.set_select_multiple(multiple);
+        if let Some(name) = &save_name {
+            dialog.set_current_folder(home());
+            dialog.set_current_name(name);
+            dialog.set_do_overwrite_confirmation(true);
+        }
+        dialog.set_modal(true);
+        let keep = std::cell::RefCell::new(Some(dialog.clone()));
+        dialog.connect_response(move |d, response| {
+            let _ = tx.send(if response == gtk::ResponseType::Accept { d.filenames() } else { Vec::new() });
+            keep.borrow_mut().take();
+        });
+        dialog.show();
+    });
+    rx.recv().unwrap_or_default()
+}
+
+/// Render part of the web view to PNG.
+fn capture(app: &AppHandle, rect: &Value) -> Result<Value, String> {
+    let n = |k: &str| rect[k].as_f64().unwrap_or(0.0).max(0.0);
+    let (x, y, w, h) = (n("x"), n("y"), n("width").max(1.0), n("height").max(1.0));
+    let (tx, rx) = channel::<Result<Vec<u8>, String>>();
+    window(app).ok_or("no window")?.with_webview(move |webview| {
+        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt};
+        let scale = webview.inner().scale_factor() as f64;
+        webview.inner().snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, gtk::gio::Cancellable::NONE, move |result| {
+            let png = result.map_err(|e| e.to_string()).and_then(|surface| {
+                let crop = cairo::ImageSurface::create(cairo::Format::ARgb32, (w * scale) as i32, (h * scale) as i32).map_err(|e| e.to_string())?;
+                let context = cairo::Context::new(&crop).map_err(|e| e.to_string())?;
+                context.set_source_surface(&surface, -x * scale, -y * scale).map_err(|e| e.to_string())?;
+                context.paint().map_err(|e| e.to_string())?;
+                let mut png = Vec::new();
+                crop.write_to_png(&mut png).map_err(|e| e.to_string())?;
+                Ok(png)
+            });
+            let _ = tx.send(png);
+        });
+    }).map_err(|e| e.to_string())?;
+    Ok(json!(STANDARD.encode(rx.recv_timeout(Duration::from_secs(15)).map_err(|_| "capture timed out")??)))
+}
+
+fn grab_region(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(w) = window(&app) { let _ = w.hide(); }
+        std::thread::sleep(Duration::from_millis(300));
+        let result = linux::capture_region();
+        show_window(&app);
+        match result {
+            Ok(Some(data)) => emit(&app, "app:image", json!(data)),
+            Ok(None) => {}
+            Err(e) => emit(&app, "app:warning", json!(e)),
+        }
+    });
+}
+
+/// Run a command-line action, or hold it until the window is ready.
+fn run_action(app: &AppHandle, action: Option<Value>) {
+    let Some(action) = action else { return show_window(app) };
+    if !*state(app).ready.lock().unwrap() {
+        *state(app).pending.lock().unwrap() = Some(action);
+    } else if action["type"] == "region" {
+        grab_region(app);
+    } else {
+        show_window(app);
+        emit(app, "app:action", action);
+    }
+}
+
+// ---------- scheduled tasks ----------
+
+/// Whether a task is due at `now`. Tasks only run while Xenon is open.
+fn is_due(task: &Value, now: chrono::DateTime<Local>) -> bool {
+    if task["enabled"] != true { return false; }
+    let last = task["lastRun"].as_i64().unwrap_or(0);
+    if task["every"] == "hourly" { return now.timestamp_millis() - last >= 3_600_000; }
+    let (h, m) = task["time"].as_str().and_then(|t| t.split_once(':')).map(|(h, m)| (h.parse().unwrap_or(9), m.parse().unwrap_or(0))).unwrap_or((9, 0));
+    let Some(slot) = Local.with_ymd_and_hms(now.year(), now.month(), now.day(), h, m, 0).earliest() else { return false };
+    if task["every"] == "weekly" && now.weekday().num_days_from_sunday() as i64 != task["day"].as_i64().unwrap_or(0) { return false; }
+    let slot = slot.timestamp_millis();
+    now.with_nanosecond(0).unwrap_or(now).timestamp_millis() >= slot && last < slot && task["created"].as_i64().unwrap_or(0) <= slot
+}
+
+fn schedule(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(30));
+        let st = state(&app);
+        let tasks = st.get("tasks").as_array().cloned().unwrap_or_default();
+        for task in &tasks {
+            // Held tasks are not marked as run, so they start once the limit resets.
+            let held = st.flag("holdTasks") && st.limit_used().is_some_and(|u| u >= st.get("warnAt").as_f64().unwrap_or(80.0));
+            if !is_due(task, Local::now()) || held || !*st.ready.lock().unwrap() { continue; }
+            let mut all = st.get("tasks").as_array().cloned().unwrap_or_default();
+            all.iter_mut().filter(|t| t["id"] == task["id"]).for_each(|t| t["lastRun"] = json!(millis()));
+            st.set("tasks", json!(all));
+            emit(&app, "app:task", task.clone());
+        }
+    });
+}
+
+// ---------- everything the interface can ask for ----------
+
+fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String> {
+    let st = state(app);
+    let s = |k: &str| a[k].as_str().unwrap_or("").to_string();
+    let plain = || a.as_str().unwrap_or("").to_string();
+    let bin = || st.text("bin");
+    let session = || st.sessions.lock().unwrap().get(&s("key")).cloned();
+    let dir = |k: &str| st.dir(&s(k));
+    let io = |e: std::io::Error| e.to_string();
+    Ok(match channel_name {
+        "settings:get" => {
+            let mut v = Value::Object(st.settings.lock().unwrap().clone());
+            v["home"] = json!(home());
+            v["version"] = json!(env!("CARGO_PKG_VERSION"));
+            v
+        }
+        "settings:set" => {
+            let known = defaults();
+            let patch: Map<String, Value> = a.as_object().cloned().unwrap_or_default().into_iter().filter(|(k, _)| k != "recent" && known.contains_key(k)).collect();
+            let recolor = patch.contains_key("accent");
+            let saved = st.save(patch);
+            if recolor { apply_accent(app); }
+            saved
+        }
+        "folder:pick" => {
+            let Some(dir) = choose(app, gtk::FileChooserAction::SelectFolder, false, None).into_iter().next() else { return Ok(Value::Null) };
+            let dir = dir.to_string_lossy().into_owned();
+            st.trust(&dir);
+            let mut recent: Vec<Value> = st.get("recent").as_array().cloned().unwrap_or_default();
+            recent.retain(|d| d != &json!(dir));
+            recent.insert(0, json!(dir));
+            recent.truncate(8);
+            st.set("recent", json!(recent));
+            json!(dir)
+        }
+        "files:pick" => json!(choose(app, gtk::FileChooserAction::Open, true, None)),
+        // A web view cannot tell the path of a pasted or dropped file, so keep a copy.
+        "files:stash" => {
+            let bytes = STANDARD.decode(s("data")).map_err(|e| e.to_string())?;
+            let folder = std::env::temp_dir().join(format!("xenon-attachments-{}", std::process::id())).join(millis().to_string());
+            fs::create_dir_all(&folder).map_err(io)?;
+            let file = folder.join(file_name(&s("name")));
+            fs::write(&file, bytes).map_err(io)?;
+            json!(file)
+        }
+
+        "session:start" => start_session(app, &a)?,
+        "session:send" => {
+            let _ = fs::write(resume_file(&s("key")), millis().to_string()); // a new message lifts a mouse pause
+            if let Some(x) = session() { x.send(a["content"].clone()); }
+            Value::Null
+        }
+        "session:respond" => {
+            withdraw(app, &s("requestId"));
+            if let Some(x) = session() { x.respond(&s("requestId"), a["response"].clone()); }
+            Value::Null
+        }
+        "session:control" => {
+            let request = a["request"].clone();
+            let allowed = ["interrupt", "set_permission_mode", "set_model", "get_context_usage", "get_usage"];
+            if !allowed.contains(&request["subtype"].as_str().unwrap_or("")) { return Err("bad request".into()); }
+            match session() { Some(x) => x.control(request)?, None => Value::Null }
+        }
+        "session:stop" => {
+            if let Some(x) = session() { x.kill(); }
+            Value::Null
+        }
+        // Asking for usage sends no prompt, so a throwaway process costs nothing.
+        "usage:plan" => {
+            let x = Session::start(Options { bin: bin(), cwd: home(), ..Default::default() }, |_| {})?;
+            let usage = x.control(json!({ "subtype": "get_usage" }));
+            x.kill();
+            usage?
+        }
+        "usage:history" => json!(history::usage_stats(30)),
+
+        "history:list" => {
+            let titles = st.get("titles");
+            json!(history::list(150).into_iter().map(|mut h| {
+                st.trust(&h.cwd);
+                if let Some(t) = titles[&h.id].as_str() { h.title = t.to_string(); }
+                h.json()
+            }).collect::<Vec<_>>())
+        }
+        "history:load" => json!(history::load(&plain())?),
+        "history:delete" => {
+            trash::delete(history::check_transcript(&plain())?).map_err(|e| e.to_string())?;
+            Value::Null
+        }
+        "history:search" => json!(history::search(&plain()).into_iter().map(|(h, snippet)| {
+            st.trust(&h.cwd);
+            let mut v = h.json();
+            v["snippet"] = json!(snippet);
+            v
+        }).collect::<Vec<_>>()),
+
+        "checkpoint:take" => {
+            let dir = st.dir(&plain())?;
+            // Never snapshot the whole home folder, even if it is a repository.
+            if dir == home() { return Ok(Value::Null); }
+            json!(project::snapshot(&dir).ok().flatten().map(|x| x.1))
+        }
+        "checkpoint:changes" => json!(project::changes(&dir("cwd")?, &s("tree"))?.files.into_iter().map(|(status, file)| json!({ "status": status, "file": file })).collect::<Vec<_>>()),
+        "checkpoint:restore" => {
+            let (count, before) = project::restore(&dir("cwd")?, &s("tree"))?;
+            json!({ "count": count, "before": before })
+        }
+        "git:suggest" => json!(project::suggest_message(&st.dir(&plain())?, &bin())?),
+        "git:commit" => json!(project::commit(&dir("cwd")?, &s("message"))?),
+        "git:push" => project::git(&st.dir(&plain())?, &["push", "-u", "origin", "HEAD"], &[]).json(),
+        "git:pr" => project::run("gh", &["pr", "create", "--fill"], &st.dir(&plain())?, &[], None).json(),
+        "project:diff" => project::diff(&st.dir(&plain())?),
+        "project:files" => json!(project::list_files(&st.dir(&plain())?)),
+        "project:list" => {
+            let full = st.inside(&s("cwd"), if s("dir").is_empty() { "." } else { a["dir"].as_str().unwrap_or(".") })?;
+            let mut entries: Vec<(bool, String)> = fs::read_dir(full).map_err(io)?.flatten()
+                .map(|e| (e.file_type().is_ok_and(|t| t.is_dir()), e.file_name().to_string_lossy().into_owned()))
+                .filter(|e| e.1 != ".git" && e.1 != "node_modules").collect();
+            entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+            json!(entries.into_iter().map(|(dir, name)| json!({ "name": name, "dir": dir })).collect::<Vec<_>>())
+        }
+        "project:read" => {
+            let full = st.inside(&s("cwd"), &s("file"))?;
+            if fs::metadata(&full).map_err(io)?.len() > 800_000 { return Ok(json!({ "text": "(file too large to preview)" })); }
+            json!({ "text": String::from_utf8_lossy(&fs::read(full).map_err(io)?) })
+        }
+        "project:open" => {
+            let full = st.inside(&s("cwd"), if s("file").is_empty() { "." } else { a["file"].as_str().unwrap_or(".") })?;
+            open_path(&full.to_string_lossy());
+            Value::Null
+        }
+
+        "ext:plugins" => extensions::plugins(&bin(), &st.dir(&plain())?),
+        "ext:plugin" => extensions::plugin_action(&bin(), &s("action"), &s("id"), &dir("cwd")?)?,
+        "ext:market" => extensions::market_action(&bin(), &s("action"), &s("value"), &dir("cwd")?)?,
+        "ext:mcp" => extensions::mcp_list(&bin(), &st.dir(&plain())?),
+        "ext:mcpAdd" => extensions::mcp_add(&bin(), &a["server"], &dir("cwd")?)?,
+        "ext:mcpRemove" => extensions::mcp_remove(&bin(), &s("name"), &dir("cwd")?)?,
+        "ext:skills" => {
+            let cwd = if plain().is_empty() { None } else { Some(st.dir(&plain())?) };
+            json!(extensions::skills(cwd.as_deref()))
+        }
+        "memory:read" | "memory:write" => {
+            let cwd = if s("cwd").is_empty() { None } else { Some(dir("cwd")?) };
+            let file = extensions::memory_path(&s("scope"), cwd)?;
+            if channel_name == "memory:read" {
+                json!(fs::read_to_string(file).unwrap_or_default())
+            } else {
+                if let Some(parent) = file.parent() { fs::create_dir_all(parent).map_err(io)?; }
+                fs::write(file, s("text")).map_err(io)?;
+                Value::Null
+            }
+        }
+
+        "term:open" => open_term(app, &a)?,
+        "term:input" => {
+            if let Some(t) = st.terms.lock().unwrap().get_mut(&s("id")) { t.1.input(&s("data")); }
+            Value::Null
+        }
+        "term:resize" => {
+            let n = |k: &str| a[k].as_u64().unwrap_or(1) as u16;
+            if let Some(t) = st.terms.lock().unwrap().get(&s("id")) { t.1.resize(n("rows"), n("cols")); }
+            Value::Null
+        }
+        "term:close" => {
+            st.terms.lock().unwrap().remove(&s("id"));
+            Value::Null
+        }
+        "link:open" => {
+            let url = plain();
+            let lower = url.to_lowercase();
+            if ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) { open_path(&url); }
+            Value::Null
+        }
+
+        "preview:capture" => capture(app, &a)?,
+        "replay:list" => json!(list_replays()),
+        "replay:image" => json!(STANDARD.encode(fs::read(replay_dir().join(file_name(&s("run"))).join(file_name(&s("file")))).map_err(io)?)),
+        "replay:clear" => {
+            let _ = fs::remove_dir_all(replay_dir());
+            Value::Null
+        }
+        "chat:export" => {
+            let name: String = s("name").chars().filter(|c| c.is_alphanumeric() || " _-".contains(*c)).take(60).collect();
+            let name = if name.trim().is_empty() { "chat".into() } else { name.trim().to_string() };
+            let Some(file) = choose(app, gtk::FileChooserAction::Save, false, Some(format!("{name}.md"))).into_iter().next() else { return Ok(Value::Null) };
+            fs::write(&file, s("text")).map_err(io)?;
+            json!(file)
+        }
+        "status:set" => {
+            linux::write_status(&linux::status_json(a["working"].as_u64().unwrap_or(0), a["waiting"].as_u64().unwrap_or(0), st.limit_used()));
+            Value::Null
+        }
+        "region:grab" => {
+            grab_region(app);
+            Value::Null
+        }
+        "app:ready" => {
+            *st.ready.lock().unwrap() = true;
+            let pending = st.pending.lock().unwrap().take();
+            if pending.is_some() { run_action(app, pending); }
+            Value::Null
+        }
+        other => return Err(format!("unknown request: {other}")),
+    })
+}
+
+fn open_path(target: &str) {
+    if let Ok(mut child) = std::process::Command::new("xdg-open").arg(target).spawn() {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+#[tauri::command]
+async fn ipc(app: AppHandle, channel: String, arg: Option<Value>) -> Result<Value, String> {
+    // Requests block on processes and dialogs, so keep them off the async workers.
+    tauri::async_runtime::spawn_blocking(move || handle(&app, &channel, arg.unwrap_or(Value::Null))).await.map_err(|e| e.to_string())?
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let handle_ = app.handle().clone();
+    let saved: Map<String, Value> = fs::read_to_string(data_dir().join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let st = state(&handle_);
+    *st.settings.lock().unwrap() = defaults().into_iter().chain(saved).collect();
+    for d in st.get("recent").as_array().into_iter().flatten() { st.trust(d.as_str().unwrap_or("")); }
+    for t in st.get("tasks").as_array().into_iter().flatten() { st.trust(t["cwd"].as_str().unwrap_or("")); }
+    st.trust(&home().to_string_lossy());
+
+    let closing = handle_.clone();
+    let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Xenon")
+        .inner_size(1280.0, 840.0)
+        .min_inner_size(780.0, 520.0)
+        .disable_drag_drop_handler() // the page handles dragging itself
+        .devtools(cfg!(debug_assertions))
+        // Only the app itself and local preview pages may load.
+        .on_navigation(|url| matches!(url.scheme(), "tauri" | "about") || matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "tauri.localhost")))
+        .on_page_load(move |w, p| {
+            if matches!(p.event(), tauri::webview::PageLoadEvent::Started) { *state(w.app_handle()).ready.lock().unwrap() = false; }
+        })
+        .build()?;
+    main.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            if state(&closing).flag("closeToTray") && closing.tray_by_id("tray").is_some() {
+                if let Some(w) = window(&closing) { let _ = w.hide(); }
+            } else {
+                closing.exit(0);
+            }
+        }
+    });
+
+    // The tray needs a system library that some desktops do not have.
+    let tray = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> tauri::Result<()> {
+        let menu = Menu::with_items(app, &[
+            &MenuItem::with_id(app, "open", "Open Xenon", true, None::<&str>)?,
+            &MenuItem::with_id(app, "new", "New session", true, None::<&str>)?,
+            &MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?,
+        ])?;
+        TrayIconBuilder::with_id("tray").tooltip("Xenon").icon(icon(app.handle())).menu(&menu)
+            .on_menu_event(|app, e| match e.id().as_ref() {
+                "new" => run_action(app, Some(json!({ "type": "quick" }))),
+                "quit" => app.exit(0),
+                _ => show_window(app),
+            })
+            .build(app)?;
+        Ok(())
+    }));
+    if !matches!(tray, Ok(Ok(()))) { eprintln!("no tray icon: is libayatana-appindicator installed?"); }
+    apply_accent(&handle_);
+
+    // Another app may already hold these; that is not fatal.
+    let _ = handle_.global_shortcut().on_shortcut("Ctrl+Alt+Space", |app, _, e| {
+        if e.state == ShortcutState::Pressed { run_action(app, Some(json!({ "type": "quick" }))); }
+    });
+    let _ = handle_.global_shortcut().on_shortcut("Ctrl+Alt+S", |app, _, e| {
+        if e.state == ShortcutState::Pressed { grab_region(app); }
+    });
+
+    prune_replays();
+    watch_activity(handle_.clone());
+    schedule(handle_.clone());
+    linux::write_status(&linux::status_json(0, 0, st.limit_used()));
+    *st.pending.lock().unwrap() = linux::parse_actions(&std::env::args().collect::<Vec<_>>());
+    Ok(())
+}
+
+fn main() {
+    // The assistant starts this same program to get its computer-use tools.
+    if std::env::args().any(|a| a == "--computer-mcp") { return computer::serve(); }
+
+    // On Wayland, run through XWayland so the computer-use border can be placed round
+    // the screen. XENON_NATIVE_WAYLAND=1 opts out.
+    let set = |v: &str| std::env::var_os(v).is_some();
+    if set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("GDK_BACKEND") && !set("XENON_NATIVE_WAYLAND") {
+        std::env::set_var("GDK_BACKEND", "x11");
+        std::env::set_var("XENON_FORCED_X11", "1");
+    }
+
+    // Apps started from a launcher often miss the per-user bin folders.
+    let mut path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    path.extend([home().join(".local/bin"), home().join(".npm-global/bin")]);
+    if let Ok(joined) = std::env::join_paths(path) { std::env::set_var("PATH", joined); }
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _| run_action(app, linux::parse_actions(&argv))))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(State::default())
+        .invoke_handler(tauri::generate_handler![ipc])
+        .setup(setup)
+        .build(tauri::generate_context!())
+        .expect("could not start Xenon");
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            let st = state(app);
+            st.sessions.lock().unwrap().values().for_each(|s| s.kill());
+            st.terms.lock().unwrap().clear();
+            for pid in st.offered.lock().unwrap().values() { unsafe { libc::kill(*pid, libc::SIGTERM) }; }
+            linux::clear_status();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scheduled_tasks_fire_once_per_slot() {
+        let now = Local.with_ymd_and_hms(2026, 1, 5, 10, 0, 0).unwrap();
+        let task = json!({ "enabled": true, "every": "daily", "time": "09:00", "created": 0 });
+        let with = |k: &str, v: Value| { let mut t = task.clone(); t[k] = v; t };
+        assert!(is_due(&task, now));
+        assert!(!is_due(&with("lastRun", json!(now.timestamp_millis())), now));
+        assert!(!is_due(&with("time", json!("11:00")), now));
+        assert!(!is_due(&with("created", json!(now.timestamp_millis())), now));
+        let mut weekly = with("every", json!("weekly"));
+        weekly["day"] = json!((now.weekday().num_days_from_sunday() + 1) % 7);
+        assert!(!is_due(&weekly, now));
+    }
+
+    #[test]
+    fn arguments_ignore_values_that_could_be_read_as_options() {
+        let args = session::build_args(&Options { mode: "nonsense".into(), model: "; rm".into(), effort: "huge".into(), resume: "--x".into(), ..Default::default() });
+        assert_eq!(args[args.iter().position(|a| a == "--permission-mode").unwrap() + 1], "default");
+        for flag in ["--model", "--effort", "--resume"] { assert!(!args.iter().any(|a| a == flag)); }
+    }
+}

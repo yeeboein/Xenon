@@ -2,8 +2,8 @@
 
 # Xenon
 
-A desktop GUI for the `claude` command line on Arch Linux. Xenon runs the CLI
-and draws everything it does in a graphical app.
+A desktop GUI for the `claude` command line on Arch Linux, written in Rust with
+Tauri. Xenon runs the CLI and draws everything it does in a graphical app.
 
 ## Install
 
@@ -19,15 +19,21 @@ cd Xenon/packaging && makepkg -si
 
 Then start **Xenon** from your app launcher, or run `xenon`.
 
-To run from a checkout instead:
+To run from a checkout instead (needs Rust and `webkit2gtk-4.1`):
 
 ```bash
-npm install && npm start
+cargo run --release
 ```
+
+The first build takes a few minutes. If the window stays blank (some NVIDIA
+drivers) or memory use is high (virtual machines without a graphics card), start
+it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
 ## What it does
 
 - Chat with streaming replies, thinking, tool activity and diffs
+- **View Claude**: watch it work, with code typed out as it is written, commands
+  and their output, and screenshots; replay it afterwards
 - Permission prompts, questions and plan approval as buttons
 - Permission modes, model and effort pickers, slash commands, stop
 - Several sessions at once, history with search, rename and trash
@@ -46,7 +52,8 @@ npm install && npm start
 - Live preview of `localhost` pages with screenshot to chat
 - Allow or deny from notifications, usage warnings, held scheduled tasks
 - Computer use: allowed-apps list, pause on mouse movement, replay
-- Waybar module, screen region to prompt, ask from fuzzel or rofi, accent colors
+- Waybar module, screen region to prompt, ask from fuzzel or rofi
+- Accent colors that also recolor the mascot, icons and computer-use border
 - Scheduled tasks, tray icon, notifications, `Ctrl+Alt+Space` quick entry
 - Dark and light themes
 
@@ -98,5 +105,7 @@ than the chat view.
 ## Development
 
 ```bash
-npm test
+cargo test
 ```
+
+The backend is in `src/`, the interface in `ui/`.

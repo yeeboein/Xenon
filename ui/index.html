@@ -2,14 +2,14 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://localhost:* http://127.0.0.1:*; font-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://localhost:* http://127.0.0.1:*; font-src 'self'">
 <title>Xenon</title>
-<link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="vendor/xterm.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <aside id="sidebar">
-  <div class="brand"><img class="mood" src="mascot.svg" alt=""><span>Xenon</span></div>
+  <div class="brand"><span class="m mood"></span><span>Xenon</span></div>
   <button class="nav" id="new-session"><span class="plus"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>New session <kbd>Ctrl N</kbd></button>
   <button class="nav" data-view="chat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg>Code</button>
   <button class="nav" data-view="customize"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM16 13v6M13 16h6"/></svg>Customize</button>
@@ -35,6 +35,7 @@
   <header>
     <button class="icon" id="toggle-sidebar" title="Toggle sidebar (Ctrl+B)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
     <div id="title">New session</div>
+    <button id="view-claude" title="Watch it work"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>View Claude</button>
     <button id="usage" title="Context used. Click for details." hidden></button>
     <button class="tab" data-panel="cli" title="Live command line view" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 9l3 3-3 3M13 15h4"/></svg><span>CLI</span></button>
     <button class="tab" data-panel="changes" title="Changes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v9M7.5 8.5h9M7.5 19h9"/></svg><span>Changes</span></button>
@@ -46,11 +47,11 @@
 
   <section id="view-chat" class="view">
     <div id="welcome">
-      <img src="mascot.svg" alt="Xen, the Xenon mascot" class="mascot mood"><h1>What shall we build?</h1>
+      <span class="mascot mood" role="img" aria-label="Xen, the Xenon mascot"></span><h1>What shall we build?</h1>
     </div>
     <div id="transcripts"></div>
     <div id="composer-wrap">
-      <div id="working" hidden><img class="mood" src="mascot.svg" alt=""><span id="working-text">Working…</span><span class="hint">Esc to stop</span></div>
+      <div id="working" hidden><span class="m mood"></span><span id="working-text">Working…</span><button id="watch-working">View Claude</button><span class="hint">Esc to stop</span></div>
       <div class="context">
         <button class="pill" id="folder"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span id="folder-name">Home folder</span></button>
         <label class="pill"><input type="checkbox" id="worktree"> Worktree</label>
@@ -106,17 +107,19 @@
 
 <div id="toast" hidden></div>
 
-<script src="../../node_modules/marked/lib/marked.umd.js"></script>
-<script src="../../node_modules/dompurify/dist/purify.min.js"></script>
-<script src="../../node_modules/@highlightjs/cdn-assets/highlight.min.js"></script>
-<script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
-<script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="vendor/marked.js"></script>
+<script src="vendor/purify.js"></script>
+<script src="vendor/highlight.js"></script>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="bridge.js"></script>
 <script src="util.js"></script>
 <script src="chat.js"></script>
 <script src="sidebar.js"></script>
 <script src="cli.js"></script>
 <script src="usage.js"></script>
 <script src="pages.js"></script>
+<script src="live.js"></script>
 <script src="features.js"></script>
 <script src="app.js"></script>
 </body>

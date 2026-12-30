@@ -1,0 +1,164 @@
+//! Desktop integration: status file for bars, region capture, notifications and icons.
+use crate::project::run;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+pub fn has(cmd: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| {
+        fs::metadata(d.join(cmd)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }))
+}
+
+fn runtime_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("/tmp/xenon-{}", unsafe { libc::getuid() })));
+    base.join("xenon")
+}
+
+/// JSON in the shape a Waybar custom module expects.
+pub fn status_json(working: u64, waiting: u64, limit: Option<f64>) -> Value {
+    let class = if waiting > 0 { "waiting" } else if working > 0 { "working" } else { "idle" };
+    let text = match class {
+        "waiting" => format!("Xenon: needs you ({waiting})"),
+        "working" => format!("Xenon: working ({working})"),
+        _ => "Xenon".into(),
+    };
+    match limit.map(|l| l.round()) {
+        Some(p) => json!({ "text": format!("{text} {p}%"), "class": class, "tooltip": format!("{class} · {p}% of your limit used") }),
+        None => json!({ "text": text, "class": class, "tooltip": class }),
+    }
+}
+
+pub fn write_status(value: &Value) {
+    let dir = runtime_dir();
+    if fs::create_dir_all(&dir).is_err() { return; }
+    if fs::write(dir.join("status.tmp"), format!("{value}\n")).is_ok() {
+        let _ = fs::rename(dir.join("status.tmp"), dir.join("status.json"));
+    }
+    let _ = fs::write(dir.join("pid"), std::process::id().to_string());
+}
+
+pub fn clear_status() {
+    for f in ["status.json", "pid"] { let _ = fs::remove_file(runtime_dir().join(f)); }
+}
+
+/// Let the user drag a box on screen. Returns base64 PNG, or None if cancelled.
+pub fn capture_region() -> Result<Option<String>, String> {
+    let file = std::env::temp_dir().join(format!("xenon-region-{}.png", std::process::id()));
+    let path = file.to_string_lossy().into_owned();
+    let root = Path::new("/");
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let _ = fs::remove_file(&file);
+    if wayland && has("grim") && has("slurp") {
+        let area = run("slurp", &[], root, &[], None);
+        if area.ok { run("grim", &["-g", area.out.trim(), &path], root, &[], None); }
+    } else if !wayland && has("maim") {
+        run("maim", &["-s", &path], root, &[], None);
+    } else if has("spectacle") {
+        run("spectacle", &["-r", "-b", "-n", "-o", &path], root, &[], None);
+    } else if has("gnome-screenshot") {
+        run("gnome-screenshot", &["-a", "-f", &path], root, &[], None);
+    } else {
+        return Err("No region tool. Install maim (X11), or grim and slurp (Wayland).".into());
+    }
+    let data = fs::read(&file).ok().map(|b| STANDARD.encode(b));
+    let _ = fs::remove_file(file);
+    Ok(data)
+}
+
+pub fn notify(title: &str, body: &str) {
+    if has("notify-send") {
+        if let Ok(mut c) = Command::new("notify-send").args(["-a", "Xenon", "--", title, body]).spawn() {
+            std::thread::spawn(move || c.wait());
+        }
+    }
+}
+
+/// A notification with Allow and Deny buttons. Returns its process id, to withdraw it.
+pub fn ask_notification(title: &str, body: &str, on_answer: impl FnOnce(bool) + Send + 'static) -> Option<i32> {
+    let child = Command::new("notify-send")
+        .args(["-a", "Xenon", "-u", "critical", "-A", "allow=Allow", "-A", "deny=Deny", "--", title, body])
+        .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let pid = child.id() as i32;
+    std::thread::spawn(move || {
+        let Ok(out) = child.wait_with_output() else { return };
+        match String::from_utf8_lossy(&out.stdout).trim() {
+            "allow" => on_answer(true),
+            "deny" => on_answer(false),
+            _ => {}
+        }
+    });
+    Some(pid)
+}
+
+/// Command line actions: --quick, --region and --ask=<prompt>.
+pub fn parse_actions(argv: &[String]) -> Option<Value> {
+    if let Some(text) = argv.iter().find_map(|a| a.strip_prefix("--ask=")).filter(|t| !t.is_empty()) {
+        return Some(json!({ "type": "ask", "text": text }));
+    }
+    ["region", "quick"].into_iter().find(|k| argv.iter().any(|a| a == &format!("--{k}"))).map(|k| json!({ "type": k }))
+}
+
+// ---------- the mascot, in whatever colour the theme is ----------
+
+const ART: [&str; 8] = [".BB......BB.", ".BBB....BBB.", "BBBBBBBBBBBB", "BBBBBBBBBBBB", "BB..BBBB..BB", "BB..BBBB..BB", "BBBBBBBBBBBB", "BBBBBBBBBBBB"];
+
+pub fn parse_color(hex: &str) -> [u8; 3] {
+    let v = hex.strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0x5b93ff);
+    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+}
+
+/// The app icon as RGBA pixels: a dark rounded square with the mascot on it.
+pub fn icon_rgba(color: [u8; 3], size: u32) -> Vec<u8> {
+    let mut px = vec![0u8; (size * size * 4) as usize];
+    let unit = size as f32 / 18.0;
+    let radius = 4.0 * unit;
+    for y in 0..size {
+        for x in 0..size {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let (cx, cy) = (fx.clamp(radius, size as f32 - radius), fy.clamp(radius, size as f32 - radius));
+            if (fx - cx).hypot(fy - cy) > radius { continue; }
+            let (col, row) = ((fx / unit - 3.0).floor(), (fy / unit - 5.0).floor());
+            let body = col >= 0.0 && row >= 0.0 && ART.get(row as usize).and_then(|r| r.as_bytes().get(col as usize)) == Some(&b'B');
+            let rgb = if body { color } else { [26, 26, 28] };
+            let i = ((y * size + x) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        }
+    }
+    px
+}
+
+/// Recolour the launcher icon by overriding it in the user's icon folder.
+pub fn launcher_icon(data_home: &Path, accent: &str) {
+    let file = data_home.join("icons/hicolor/scalable/apps/xenon.svg");
+    if accent.eq_ignore_ascii_case("#5b93ff") {
+        let _ = fs::remove_file(file);
+        return;
+    }
+    let [r, g, b] = parse_color(accent);
+    let svg = include_str!("../assets/xenon.svg").replace("#4f8cff", &format!("#{r:02x}{g:02x}{b:02x}"));
+    if let Some(dir) = file.parent() {
+        if fs::create_dir_all(dir).is_ok() { let _ = fs::write(file, svg); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_status_and_icon() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_actions(&args(&["xenon", "--ask=hi there"])).unwrap()["text"], "hi there");
+        assert!(parse_actions(&args(&["xenon"])).is_none());
+        assert_eq!(status_json(0, 1, Some(81.4))["class"], "waiting");
+        assert_eq!(parse_color("#e56aa8"), [229, 106, 168]);
+        assert_eq!(parse_color("junk"), [91, 147, 255]);
+        let icon = icon_rgba([1, 2, 3], 180);
+        assert!(icon.chunks(4).any(|p| p == [1, 2, 3, 255]));
+    }
+}

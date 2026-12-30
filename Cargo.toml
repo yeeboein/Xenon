@@ -1,0 +1,31 @@
+[package]
+name = "xenon"
+version = "0.2.0"
+edition = "2021"
+description = "A desktop GUI for the claude command line on Linux"
+authors = ["yeeboein"]
+repository = "https://github.com/yeeboein/Xenon"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+portable-pty = "0.9"
+chrono = "0.4"
+trash = "5"
+base64 = "0.22"
+libc = "0.2"
+gtk = "0.18"
+webkit2gtk = { version = "2", features = ["v2_40"] }
+cairo-rs = { version = "0.18", features = ["png"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"
