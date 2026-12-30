@@ -144,7 +144,9 @@ const Pages = (() => {
     );
   }
 
+  let screens = [];
   function settings(root) {
+    call('screen:list').then((list) => { if (list.length !== screens.length) { screens = list; render('settings'); } });
     const s = ctx.settings();
     const row = (label, help, control) => h('div', { class: 'setting' }, h('div', {}, label, h('small', {}, help)), control);
     const group = (name, ...rows) => h('section', {}, h('h3', {}, name), h('div', { class: 'group-card' }, rows));
@@ -173,6 +175,8 @@ const Pages = (() => {
       row('Accent color', 'Blue is the default. Xen, the icons and the computer-use border follow it.', h('div', { class: 'swatches' }, ['#5b93ff', '#8b7cf6', '#2fb8ac', '#46b96b', '#e56aa8', '#e2a03f'].map((c) =>
         h('button', { class: s.accent === c ? 'swatch on' : 'swatch', style: `background:${c}`, title: c, onclick: async () => { await ctx.save({ accent: c }); render('settings'); } }))))),
       group('What Claude may do',
+      screens.length > 1 ? row('Screen Claude may see', 'Computer use only captures and clicks on this one. New sessions.',
+        h('select', { onchange: (e) => ctx.save({ monitor: e.target.value }) }, [{ value: '', name: 'All screens' }, ...screens].map((m) => h('option', { value: m.value, selected: s.monitor === m.value }, m.name)))) : null,
       row('Computer use', 'Let sessions see your screen and control mouse and keyboard. A blue border shows while it happens; Ctrl+Alt+Esc stops it. Each action still follows the permission mode. Applies to new sessions.', toggle('computerUse')),
       row('Test the computer-use border', 'Shows the border round your screen for five seconds.', button('Test', () => call('rim:test'))),
       row('Pause computer use when I move the mouse', 'Works on X11 and Hyprland.', toggle('pauseOnMouse')),
@@ -182,6 +186,7 @@ const Pages = (() => {
       row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
       row('Let Claude run Bash commands always (NOT RECOMMENDED)', 'Commands run without asking, with your account’s permissions, including in scheduled tasks. A wrong one can delete files. Plan mode still asks.',
         h('input', { type: 'checkbox', checked: s.autoBash, onchange: async (e) => { await ctx.save({ autoBash: e.target.checked }); render('settings'); } })),
+      ...Safety.rows(s, ctx, row, () => render('settings')),
       s.autoBash ? row('Blocked commands', 'Separated by commas, such as rm, sudo, git push. Claude is refused these. This catches ordinary use, not a command disguised inside a script, so it is not a safety guarantee. New sessions enforce it most strictly.',
         h('textarea', { rows: 2, value: s.blockedCommands, onchange: (e) => ctx.save({ blockedCommands: e.target.value }) })) : null),
       group('App',
@@ -196,6 +201,7 @@ const Pages = (() => {
       row('CLI command', 'Name or full path of the command line tool.', bin),
       row('Full terminal interface', 'For any command the graphical view does not cover.', button('Open', () => ctx.terminal('cli')))),
       h('h3', {}, 'Skills'), Skills.panel(ctx.cwd()),
+      Safety.section(ctx.cwd()),
       Organise.settingsSection(),
       h('h3', {}, 'Plugins'), pluginList, h('div', { class: 'form' }, button('Open the plugin store', openStore)),
       h('h3', {}, 'Saved prompts'),

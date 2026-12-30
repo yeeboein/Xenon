@@ -614,6 +614,7 @@ document.addEventListener('click', (e) => {
 });
 
 window.xenon.on('app:quick', () => newSession());
+window.xenon.on('app:settings', (patch) => { Object.assign(settings, patch); toast('Auto-approval of commands has ended. Claude will ask again.'); });
 window.xenon.on('app:open-chat', (key) => { const s = open.get(key); if (s) show(s); });
 window.addEventListener('error', (e) => call('log:ui', `${e.message} (${e.filename}:${e.lineno})`));
 $('#new-auto').addEventListener('click', () => Organise.autoGroup());

@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -68,18 +69,72 @@ fn with_index<T>(f: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String
     result
 }
 
+/// Where snapshots of folders that are not git repositories are kept.
+pub static SHADOW: OnceLock<PathBuf> = OnceLock::new();
+
+fn shadow_dir(root: &Path) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    root.hash(&mut hasher);
+    Some(SHADOW.get()?.join(format!("{:016x}", hasher.finish())))
+}
+
+/// git in `root`, using the hidden snapshot repository when it has no own one.
+fn within(root: &Path, args: &[&str], index: Option<&Path>) -> Output {
+    let shadow = shadow_dir(root).filter(|d| d.is_dir() && !git(root, &["rev-parse", "--show-toplevel"], &[]).ok);
+    let mut env: Vec<(&str, &Path)> = Vec::new();
+    if let Some(dir) = &shadow { env.extend([("GIT_DIR", dir.as_path()), ("GIT_WORK_TREE", root)]); }
+    if let Some(i) = index { env.push(("GIT_INDEX_FILE", i)); }
+    git(root, args, &env)
+}
+
+/// Too large a folder is not worth copying before every message.
+fn small(dir: &Path, depth: u8, files: &mut u32, bytes: &mut u64) -> bool {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(meta) = e.metadata() else { continue };
+        if meta.is_dir() {
+            if HEAVY.iter().any(|h| e.file_name() == *h) { continue; }
+            if depth > 12 || !small(&e.path(), depth + 1, files, bytes) { return false; }
+        } else {
+            *files += 1;
+            *bytes += meta.len();
+        }
+        if *files > 4000 || *bytes > 100_000_000 { return false; }
+    }
+    true
+}
+
+const HEAVY: [&str; 6] = ["node_modules", "target", ".venv", "venv", "__pycache__", ".cache"];
+
+/// Make the hidden repository for a plain folder, if the folder is small enough.
+fn make_shadow(folder: &Path) -> Result<bool, String> {
+    let Some(dir) = shadow_dir(folder) else { return Ok(false) };
+    if folder.parent().is_none() || !small(folder, 0, &mut 0, &mut 0) { return Ok(false); }
+    if !dir.is_dir() {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        must(git(folder, &["init", "-q"], &[("GIT_DIR", &dir), ("GIT_WORK_TREE", folder)]))?;
+        fs::create_dir_all(dir.join("info")).map_err(|e| e.to_string())?;
+        fs::write(dir.join("info/exclude"), HEAVY.map(|h| format!("{h}/\n")).concat()).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
 /// Record the working tree as a git tree object without touching the user's index.
-/// Returns the repository root and the tree, or None outside a repository.
+/// Returns the folder's root and the tree, or None if it cannot be recorded.
 pub fn snapshot(cwd: &Path) -> Result<Option<(PathBuf, String)>, String> {
     let top = git(cwd, &["rev-parse", "--show-toplevel"], &[]);
-    if !top.ok { return Ok(None); }
-    let root = PathBuf::from(top.out.trim_end_matches('\n'));
+    let root = if top.ok {
+        PathBuf::from(top.out.trim_end_matches('\n'))
+    } else if make_shadow(cwd)? {
+        cwd.to_path_buf()
+    } else {
+        return Ok(None);
+    };
     with_index(|index| {
-        let real = root.join(must(git(&root, &["rev-parse", "--git-path", "index"], &[]))?.trim_end_matches('\n'));
+        let real = root.join(must(within(&root, &["rev-parse", "--git-path", "index"], None))?.trim_end_matches('\n'));
         if real.exists() { fs::copy(real, index).map_err(|e| e.to_string())?; }
-        let env = [("GIT_INDEX_FILE", index)];
-        must(git(&root, &["add", "-A"], &env))?;
-        let tree = must(git(&root, &["write-tree"], &env))?.trim().to_string();
+        must(within(&root, &["add", "-A"], Some(index)))?;
+        let tree = must(within(&root, &["write-tree"], Some(index)))?.trim().to_string();
         Ok(Some((root.clone(), tree)))
     })
 }
@@ -93,8 +148,8 @@ pub struct Changes {
 /// Files that differ between a snapshot and the folder as it is now.
 pub fn changes(cwd: &Path, tree: &str) -> Result<Changes, String> {
     if tree.len() < 40 || !tree.chars().all(|c| c.is_ascii_hexdigit()) { return Err("bad snapshot".into()); }
-    let (root, now) = snapshot(cwd)?.ok_or("Not a git repository")?;
-    let out = must(git(&root, &["diff-tree", "-r", "-z", "--no-renames", "--name-status", tree, &now], &[]))?;
+    let (root, now) = snapshot(cwd)?.ok_or("This folder cannot be restored")?;
+    let out = must(within(&root, &["diff-tree", "-r", "-z", "--no-renames", "--name-status", tree, &now], None))?;
     let parts: Vec<&str> = out.split('\0').collect();
     let files = parts.chunks_exact(2).map(|p| (p[0].to_string(), p[1].to_string())).collect();
     Ok(Changes { root, now, files })
@@ -109,11 +164,10 @@ pub fn restore(cwd: &Path, tree: &str) -> Result<(usize, String), String> {
     let bring: Vec<&str> = c.files.iter().filter(|f| f.0 != "A").map(|f| f.1.as_str()).collect();
     if !bring.is_empty() {
         with_index(|index| {
-            let env = [("GIT_INDEX_FILE", index)];
-            must(git(&c.root, &["read-tree", tree], &env))?;
+            must(within(&c.root, &["read-tree", tree], Some(index)))?;
             let mut args = vec!["checkout-index", "-f", "--"];
             args.extend(&bring);
-            must(git(&c.root, &args, &env))
+            must(within(&c.root, &args, Some(index)))
         })?;
     }
     Ok((c.files.len(), c.now))

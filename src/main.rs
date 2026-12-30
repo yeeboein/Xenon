@@ -1,5 +1,7 @@
 //! Xenon: a desktop GUI for the `claude` command line. The interface lives in ui/;
 //! this is everything behind it.
+#![recursion_limit = "256"]
+
 mod computer;
 mod extensions;
 mod extras;
@@ -9,6 +11,7 @@ mod project;
 mod rim;
 mod session;
 mod app_tools;
+mod safety;
 mod code;
 mod layer_rim;
 mod skills;
@@ -49,6 +52,8 @@ struct State {
     roots: Mutex<HashSet<PathBuf>>,
     offered: Mutex<HashMap<String, i32>>,
     warned: Mutex<HashSet<String>>,
+    /// The folder each running session works in, for the record of what ran.
+    cwds: Mutex<HashMap<String, String>>,
     in_use: Mutex<HashSet<String>>,
     modes: Mutex<HashMap<String, String>>,
     pending: Mutex<Option<Value>>,
@@ -65,7 +70,8 @@ fn defaults() -> Map<String, Value> {
         "previewUrl": "http://localhost:3000", "uncategorisedCollapsed": false, "groups": [], "sessionGroup": {}, "limits": null,
         "recent": [], "titles": {}, "tasks": [], "autoBash": false, "blockedCommands": "sudo, rm, mkfs, dd, shutdown, reboot", "displayName": "", "picture": "", "extraModels": [],
         "stars": [], "autoTitle": true, "toured": false, "tags": {},
-        "sideBySide": false, "reviewEdits": false, "changeMarkers": true
+        "sideBySide": false, "reviewEdits": false, "changeMarkers": true,
+        "sandbox": false, "privateFolders": "", "autoBashMinutes": 0, "autoBashUntil": 0, "monitor": ""
     }).as_object().cloned().unwrap()
 }
 
@@ -193,6 +199,22 @@ fn show_rim(app: &AppHandle) {
     });
 }
 
+/// Each monitor as "x,y,width,height" with a name to show.
+fn screens(app: &AppHandle) -> Value {
+    let (tx, rx) = channel();
+    let _ = app.run_on_main_thread(move || {
+        use gtk::prelude::*;
+        let Some(display) = gtk::gdk::Display::default() else { return };
+        let list: Vec<Value> = (0..display.n_monitors()).filter_map(|i| display.monitor(i)).enumerate().map(|(i, m)| {
+            let (g, s) = (m.geometry(), m.scale_factor());
+            let (x, y, w, h) = (g.x() * s, g.y() * s, g.width() * s, g.height() * s);
+            json!({ "value": format!("{x},{y},{w},{h}"), "name": format!("Screen {} ({w}×{h}{})", i + 1, m.model().map(|m| format!(", {m}")).unwrap_or_default()) })
+        }).collect();
+        let _ = tx.send(Value::Array(list));
+    });
+    rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| json!([]))
+}
+
 fn hide_rim(app: &AppHandle) {
     layer_rim::hide();
     let _ = app.run_on_main_thread(rim::hide);
@@ -300,6 +322,19 @@ fn answer_bash(app: &AppHandle, key: &str, msg: &Value) -> bool {
     let st = state(app);
     let request = &msg["request"];
     if !st.flag("autoBash") || request["subtype"] != "can_use_tool" || request["tool_name"] != "Bash" { return false; }
+    let until = st.get("autoBashUntil").as_u64().unwrap_or(0);
+    if until > 0 && millis() as u64 > until {
+        let mut off = Map::new();
+        off.insert("autoBash".into(), json!(false));
+        off.insert("autoBashUntil".into(), json!(0));
+        st.save(off);
+        emit(app, "app:settings", json!({ "autoBash": false, "autoBashUntil": 0 }));
+        return false;
+    }
+    // Anything risky, private or leaving the sandbox is still asked about.
+    let text = request["input"]["command"].as_str().unwrap_or("");
+    let private = safety::private_folders(&st.text("privateFolders"), &home());
+    if safety::risk(text).is_some() || safety::mentions_private(text, &private, &home()) || request["input"]["dangerouslyDisableSandbox"] == true { return false; }
     if st.modes.lock().unwrap().get(key).is_some_and(|m| m == "plan") { return false; }
     let command = request["input"]["command"].as_str().unwrap_or("");
     let response = match linux::check_command(command, &linux::blocked_list(&st.text("blockedCommands"))) {
@@ -320,6 +355,17 @@ fn on_message(app: &AppHandle, key: &str, msg: Value) {
         st.modes.lock().unwrap().insert(key.to_string(), mode.to_string());
     }
     if kind == "control_request" && answer_bash(app, key, &msg) { return; }
+    // Say why a command is risky before it is shown, and keep a record of what ran.
+    let mut msg = msg;
+    if kind == "control_request" && msg["request"]["tool_name"] == "Bash" {
+        if let Some(why) = safety::risk(msg["request"]["input"]["command"].as_str().unwrap_or("")) { msg["request"]["xenon_warning"] = json!(why); }
+    }
+    if kind == "assistant" {
+        let cwd = st.cwds.lock().unwrap().get(key).cloned().unwrap_or_default();
+        for b in msg["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_use") {
+            safety::record(&data_dir(), &cwd, b["name"].as_str().unwrap_or(""), &b["input"]);
+        }
+    }
     emit(app, "session:message", json!({ "key": key, "msg": msg }));
     if kind == "assistant" {
         let blocks = msg["message"]["content"].as_array();
@@ -362,6 +408,7 @@ fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
             "XENON_RESUME": resume_file(&key),
             "XENON_PAUSE_ON_MOUSE": if st.flag("pauseOnMouse") { "1" } else { "0" },
             "XENON_ALLOW_APPS": st.text("allowApps"),
+            "XENON_MONITOR": st.text("monitor"),
         });
         if st.flag("recordReplay") { env["XENON_REPLAY"] = json!(replay_dir().join(&key)); }
         let exe = std::env::current_exe().unwrap_or_else(|_| "xenon".into());
@@ -379,9 +426,11 @@ fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
         allow_bypass: st.flag("allowBypass"),
         mcp_config,
         system: extras::guide(&plugins_dir()),
+        settings: safety::session_settings(st.flag("sandbox"), &safety::private_folders(&st.text("privateFolders"), &home())),
         blocked: if st.flag("autoBash") { linux::blocked_list(&st.text("blockedCommands")) } else { Vec::new() },
     };
     st.modes.lock().unwrap().insert(key.clone(), get("mode"));
+    st.cwds.lock().unwrap().insert(key.clone(), options.cwd.to_string_lossy().into_owned());
     let (handle, id) = (app.clone(), key.clone());
     // The reader thread must not look this session up before it has been stored.
     let mut sessions = st.sessions.lock().unwrap();
@@ -696,6 +745,11 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         // Only files that already exist inside the project can be written.
         "code:write" => { fs::write(st.inside(&s("cwd"), &s("file"))?, s("text")).map_err(io)?; Value::Null }
 
+        "audit:read" => json!(safety::audit(&data_dir())),
+        "rules:get" => safety::rules(&st.dir(&plain())?)?,
+        "rules:set" => { safety::set_rules(&dir("cwd")?, &a["rules"])?; Value::Null }
+        "screen:list" => screens(app),
+
         "log:read" => json!(app_tools::read_log(&data_dir())),
         "log:ui" => { app_tools::log(&data_dir(), "window", &plain()); Value::Null }
         "setup:check" => app_tools::setup_check(&bin()),
@@ -892,6 +946,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     for d in st.get("recent").as_array().into_iter().flatten() { st.trust(d.as_str().unwrap_or("")); }
     for t in st.get("tasks").as_array().into_iter().flatten() { st.trust(t["cwd"].as_str().unwrap_or("")); }
     st.trust(&home().to_string_lossy());
+    let _ = project::SHADOW.set(data_dir().join("snapshots"));
 
     let closing = handle_.clone();
     let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

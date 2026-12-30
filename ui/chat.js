@@ -210,7 +210,9 @@ class Chat {
         h('button', { onclick: () => deny('The user dismissed the question.') }, 'Skip')));
     } else {
       const plan = req.tool_name === 'ExitPlanMode';
+      if (req.xenon_warning) card.classList.add('risky');
       card.append(h('h4', {}, plan ? 'Ready to start?' : `Allow ${req.display_name || req.tool_name}?`),
+        req.xenon_warning ? h('p', { class: 'warning' }, `⚠ Careful: ${req.xenon_warning}`) : '',
         this.toolDetail(req.tool_name, req.input),
         h('div', { class: 'row' },
           h('button', { class: 'primary', onclick: () => allow(req.input) }, plan ? 'Approve plan' : 'Allow once'),

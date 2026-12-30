@@ -28,6 +28,8 @@ pub struct Options {
     pub system: String,
     /// Shell commands this session may never run.
     pub blocked: Vec<String>,
+    /// Extra settings JSON: sandbox and private folders.
+    pub settings: Option<String>,
 }
 
 fn only(s: &str, extra: &str) -> bool {
@@ -53,6 +55,7 @@ pub fn build_args(o: &Options) -> Vec<String> {
         add(&["--disallowedTools"]);
         for c in &o.blocked { add(&[&format!("Bash({c}:*)")]); }
     }
+    if let Some(s) = &o.settings { add(&["--settings", s]); }
     if !o.system.is_empty() { add(&["--append-system-prompt", &o.system]); }
     a
 }

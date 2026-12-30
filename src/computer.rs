@@ -21,6 +21,12 @@ fn sh(cmd: &str, args: &[&str]) -> Result<String, String> {
     if r.ok { Ok(r.out) } else { Err(format!("{cmd}: {}", r.err.trim())) }
 }
 
+/// The one screen chosen in Settings, as x, y, width, height.
+fn region() -> Option<[i32; 4]> {
+    let v: Vec<i32> = env("XENON_MONITOR").split(',').filter_map(|n| n.parse().ok()).collect();
+    v.try_into().ok()
+}
+
 #[derive(Default)]
 pub struct Server {
     scale: f64, // screen pixels per screenshot pixel
@@ -128,12 +134,29 @@ impl Server {
         let path = dir.join("shot.png");
         let file = path.to_string_lossy().into_owned();
         let result = (|| {
-            if !wayland() && has("maim") { sh("maim", &[&file])?; }
+            let only = region();
+            let mut cropped = false;
+            if !wayland() && has("maim") {
+                match only {
+                    Some([x, y, w, h]) => { sh("maim", &["-g", &format!("{w}x{h}+{x}+{y}"), &file])?; cropped = true; }
+                    None => { sh("maim", &[&file])?; }
+                }
+            }
             else if !wayland() && has("import") { sh("import", &["-window", "root", &file])?; }
-            else if wayland() && has("grim") { sh("grim", &[&file])?; }
+            else if wayland() && has("grim") {
+                match only {
+                    Some([x, y, w, h]) => { sh("grim", &["-g", &format!("{x},{y} {w}x{h}"), &file])?; cropped = true; }
+                    None => { sh("grim", &[&file])?; }
+                }
+            }
             else if has("spectacle") { sh("spectacle", &["-b", "-n", "-f", "-o", &file])?; }
             else if has("gnome-screenshot") { sh("gnome-screenshot", &["-f", &file])?; }
             else { return Err("No screenshot tool. Install maim (X11) or grim (Wayland).".to_string()); }
+            if let (Some([x, y, w, h]), false) = (only, cropped) {
+                // Refuse rather than show the other screens.
+                if !has("magick") { return Err("Install imagemagick to capture a single screen".to_string()); }
+                sh("magick", &[&file, "-crop", &format!("{w}x{h}+{x}+{y}"), "+repage", &file])?;
+            }
             let mut bytes = fs::read(&path).map_err(|e| e.to_string())?;
             let width = bytes.get(16..20).map(|w| u32::from_be_bytes(w.try_into().unwrap())).unwrap_or(0);
             self.scale = 1.0;
@@ -155,7 +178,10 @@ impl Server {
     }
 
     fn move_to(&self, a: &Value) -> Result<(), String> {
-        let (x, y) = (self.px(&a["x"])?, self.px(&a["y"])?);
+        // Positions are inside the screenshot, which may show only one screen.
+        let [ox, oy, ..] = region().unwrap_or_default();
+        let at = |v: String, offset: i32| v.parse::<i32>().map(|n| (n + offset).to_string()).map_err(|e| e.to_string());
+        let (x, y) = (at(self.px(&a["x"])?, ox)?, at(self.px(&a["y"])?, oy)?);
         if wayland() { sh("ydotool", &["mousemove", "--absolute", "-x", &x, "-y", &y]) }
         else { sh("xdotool", &["mousemove", "--sync", &x, &y]) }.map(|_| ())
     }
