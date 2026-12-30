@@ -41,6 +41,8 @@ it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - Plugin store, and plugins you ask it to make for you
 - Skills: make one with Claude, paste the code, get them from GitHub or a folder
 - Search inside every saved chat
+- Code editor, side-by-side diffs, accept or reject changes, tests with problems, git history
+- Tags, groups, voice input, read aloud, maths and diagrams, backups
 - Shows pictures in replies; pick from the current models or type any model name
 - Your own session groups, and an update button when a new version is out
 - Permission prompts, questions and plan approval as buttons

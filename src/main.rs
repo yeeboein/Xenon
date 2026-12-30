@@ -9,6 +9,7 @@ mod project;
 mod rim;
 mod session;
 mod app_tools;
+mod code;
 mod layer_rim;
 mod skills;
 mod speech;
@@ -63,7 +64,8 @@ fn defaults() -> Map<String, Value> {
         "notifyButtons": true, "pauseOnMouse": true, "allowApps": "", "recordReplay": true, "prompts": [], "pinned": [],
         "previewUrl": "http://localhost:3000", "uncategorisedCollapsed": false, "groups": [], "sessionGroup": {}, "limits": null,
         "recent": [], "titles": {}, "tasks": [], "autoBash": false, "blockedCommands": "sudo, rm, mkfs, dd, shutdown, reboot", "displayName": "", "picture": "", "extraModels": [],
-        "stars": [], "autoTitle": true, "toured": false, "tags": {}
+        "stars": [], "autoTitle": true, "toured": false, "tags": {},
+        "sideBySide": false, "reviewEdits": false, "changeMarkers": true
     }).as_object().cloned().unwrap()
 }
 
@@ -682,6 +684,18 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         }
         "update:check" => json!(extras::update_available()),
 
+        "code:status" => code::status(&st.dir(&plain())?),
+        "code:unaccepted" => code::unaccepted(&st.dir(&plain())?)?,
+        "code:hunk" => { code::hunk(&dir("cwd")?, &s("patch"), a["accept"] == true)?; Value::Null }
+        "code:accept" => { code::accept_file(&dir("cwd")?, &s("file"))?; Value::Null }
+        "code:history" => code::history(&st.dir(&plain())?)?,
+        "code:show" => json!(code::show(&dir("cwd")?, &s("hash"))?),
+        "code:graph" => json!(code::graph(&st.dir(&plain())?)?),
+        "code:commands" => code::commands(&st.dir(&plain())?),
+        "code:run" => code::execute(&dir("cwd")?, &s("command")),
+        // Only files that already exist inside the project can be written.
+        "code:write" => { fs::write(st.inside(&s("cwd"), &s("file"))?, s("text")).map_err(io)?; Value::Null }
+
         "log:read" => json!(app_tools::read_log(&data_dir())),
         "log:ui" => { app_tools::log(&data_dir(), "window", &plain()); Value::Null }
         "setup:check" => app_tools::setup_check(&bin()),
@@ -749,8 +763,12 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         }
         "project:read" => {
             let full = st.inside(&s("cwd"), &s("file"))?;
-            if fs::metadata(&full).map_err(io)?.len() > 800_000 { return Ok(json!({ "text": "(file too large to preview)" })); }
-            json!({ "text": String::from_utf8_lossy(&fs::read(full).map_err(io)?) })
+            if fs::metadata(&full).map_err(io)?.len() > 800_000 { return Ok(json!({ "text": "(file too large to open here)", "binary": true })); }
+            // Never let the editor open, and then save over, a file that is not text.
+            match String::from_utf8(fs::read(full).map_err(io)?) {
+                Ok(text) if !text.contains('\0') => json!({ "text": text }),
+                _ => json!({ "text": "(not a text file)", "binary": true }),
+            }
         }
         // Pictures named in a reply. Only real image files are ever returned.
         "image:read" => json!(extras::image_url(&extras::image_path(&st.dir(&s("cwd"))?, &s("path")))),

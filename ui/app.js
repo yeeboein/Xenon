@@ -446,6 +446,7 @@ window.xenon.on('term:exit', ({ id, code }) => {
   if (id !== termId) return; termLive = false; term?.write(`\r\n[exited ${code}]\r\n`); });
 
 function setPanel(name, startShell = true) {
+  if (name !== panel) Code.leaveEditor();
   panel = name;
   $('#panel').hidden = !name;
   $('#term').hidden = name !== 'terminal';
@@ -465,31 +466,9 @@ async function refreshPanel() {
   if (panel === 'cli') Cli.show(current);
   else if (panel === 'changes') await changesPanel(body, folder || settings.home);
   else if (panel === 'replay') await replayPanel(body);
-  else if (panel === 'files') await listFiles('.');
-}
-
-async function listFiles(dir) {
-  const cwd = folder;
-  const entries = await call('project:list', { cwd, dir });
-  if (panel !== 'files') return;
-  const join = (name) => (dir === '.' ? name : `${dir}/${name}`);
-  const up = dir === '.' ? null : h('button', { class: 'file', onclick: () => listFiles(dir.split('/').slice(0, -1).join('/') || '.') }, '↰ ..');
-  $('#panel-body').replaceChildren(
-    h('p', { class: 'dim' }, dir === '.' ? shortPath(cwd) : dir), ...[up].filter(Boolean),
-    ...entries.map((e) => h('button', { class: 'file', onclick: () => (e.dir ? listFiles(join(e.name)) : preview(join(e.name), dir)) }, `${e.dir ? '📁' : '📄'} ${e.name}`)),
-  );
-}
-
-async function preview(file, back) {
-  const { text } = await call('project:read', { cwd: folder, file });
-  const code = h('code', {}, text);
-  const ext = file.split('.').pop();
-  if (hljs.getLanguage(ext)) code.className = `language-${ext}`;
-  const pre = h('pre', {}, code);
-  $('#panel-body').replaceChildren(h('div', { class: 'form' },
-    h('button', { onclick: () => listFiles(back) }, '← Back'),
-    h('button', { onclick: () => call('project:open', { cwd: folder, file }) }, 'Open in default app'), h('b', {}, file)), pre);
-  decorateCode($('#panel-body'));
+  else if (panel === 'files') await Code.files(body, folder || settings.home);
+  else if (panel === 'tests') await Code.tests(body, folder || settings.home);
+  else if (panel === 'git') await Code.gitPanel(body, folder || settings.home);
 }
 
 // ---------- wiring ----------

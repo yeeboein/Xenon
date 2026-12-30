@@ -101,7 +101,11 @@ async function changesPanel(body, cwd) {
   body.dataset.cwd = cwd;
   const busy = (label, fn) => h('button', { onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } finally { b.disabled = false; } } }, label);
   const report = (r, ok) => toast(r.ok ? `${ok}\n${r.out.trim().slice(-300)}` : r.err.trim().slice(0, 500));
+  const flip = (key, label) => h('button', { class: settings[key] ? 'pill on' : 'pill', onclick: async () => { await saveSettings({ [key]: !settings[key] }); refreshPanel(); } }, label);
+  const view = settings.reviewEdits ? await Code.review(cwd) : d.diff ? (settings.sideBySide ? Code.sideBySide(d.diff) : reviewDiff(cwd, d.diff)) : '';
+  if (panel !== 'changes') return;
   body.replaceChildren(
+    h('div', { class: 'form' }, flip('sideBySide', 'Side by side'), flip('reviewEdits', 'Accept or reject')),
     h('div', { class: 'form' }, message),
     h('div', { class: 'form' },
       busy('Write message', async () => { message.value = await call('git:suggest', cwd); }),
@@ -110,7 +114,7 @@ async function changesPanel(body, cwd) {
       busy('Create PR', async () => { if (confirm('Create a pull request for the current branch?')) report(await call('git:pr', cwd), 'Pull request created'); })),
     comments.length ? h('div', { class: 'form' }, h('button', { class: 'primary', onclick: () => sendReview(cwd) }, `Send ${comments.length} comment(s)`)) : '',
     d.status ? h('pre', {}, d.status) : h('p', { class: 'dim' }, 'No uncommitted changes.'),
-    d.diff ? reviewDiff(cwd, d.diff) : '',
+    view,
   );
 }
 

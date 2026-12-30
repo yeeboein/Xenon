@@ -186,6 +186,7 @@ const Pages = (() => {
         h('textarea', { rows: 2, value: s.blockedCommands, onchange: (e) => ctx.save({ blockedCommands: e.target.value }) })) : null),
       group('App',
       row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
+      row('Change marks in the file tree', 'Shows which files are new or modified.', toggle('changeMarkers')),
       row('Name chats automatically', 'Asks a small model for a short title after the first reply. Uses a little of your plan.', toggle('autoTitle')),
       row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
       row('Usage warning at', 'Notify when this share of a plan limit is used.', h('select', { onchange: (e) => ctx.save({ warnAt: Number(e.target.value) }) },
