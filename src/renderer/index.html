@@ -10,41 +10,43 @@
 <body>
 <aside id="sidebar">
   <div class="brand"><img src="mascot.svg" alt=""><span>Xenon</span></div>
-  <button class="nav" id="new-session">＋ New session <kbd>Ctrl N</kbd></button>
-  <button class="nav" data-view="chat">⌂ Code</button>
-  <button class="nav" data-view="customize">✦ Customize</button>
-  <button class="nav" data-view="cloud">☁ Cloud</button>
-  <button class="nav" data-view="scheduled">◷ Scheduled</button>
+  <button class="nav" id="new-session"><span class="plus"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>New session <kbd>Ctrl N</kbd></button>
+  <button class="nav" data-view="chat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg>Code</button>
+  <button class="nav" data-view="customize"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM16 13v6M13 16h6"/></svg>Customize</button>
+  <button class="nav" data-view="cloud"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.5A3.3 3.3 0 0 0 7 18z"/></svg>Cloud</button>
+  <button class="nav" data-view="scheduled"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></svg>Scheduled</button>
   <input id="search" type="search" placeholder="Search sessions">
   <div id="sessions"></div>
-  <button class="nav" data-view="settings">⚙ Settings</button>
+  <button class="nav" data-view="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 5.5v5M9 13.5v5"/></svg>Settings</button>
 </aside>
 
 <main>
   <header>
-    <button class="icon" id="toggle-sidebar" title="Toggle sidebar (Ctrl+B)">☰</button>
+    <button class="icon" id="toggle-sidebar" title="Toggle sidebar (Ctrl+B)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
     <div id="title">New session</div>
     <span id="usage"></span>
-    <button class="tab" data-panel="changes">Changes</button>
-    <button class="tab" data-panel="files">Files</button>
-    <button class="tab" data-panel="terminal">Terminal</button>
+    <button class="tab" data-panel="changes" title="Changes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v9M7.5 8.5h9M7.5 19h9"/></svg><span>Changes</span></button>
+    <button class="tab" data-panel="files" title="Files"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg><span>Files</span></button>
+    <button class="tab" data-panel="terminal" title="Terminal (Ctrl+`)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l5 5-5 5M12 18h7"/></svg><span>Terminal</span></button>
   </header>
 
   <section id="view-chat" class="view">
     <div id="welcome">
-      <img src="mascot.svg" alt="Xen, the Xenon mascot" class="mascot">
-      <h1>What shall we build?</h1>
-      <p>Pick a folder, then describe the task.</p>
+      <img src="mascot.svg" alt="Xen, the Xenon mascot" class="mascot"><h1>What shall we build?</h1>
     </div>
     <div id="transcripts"></div>
     <div id="composer-wrap">
       <div id="working" hidden><img src="mascot.svg" alt=""><span>Working…</span><span class="hint">Esc to stop</span></div>
+      <div class="context">
+        <button class="pill" id="folder"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span id="folder-name">Home folder</span></button>
+        <label class="pill"><input type="checkbox" id="worktree"> Worktree</label>
+      </div>
       <div id="composer">
         <div id="slash" class="menu" hidden></div>
         <div id="chips"></div>
         <textarea id="input" rows="1" placeholder="Describe a task, or type / for commands"></textarea>
         <div class="bar">
-          <button class="icon" id="attach" title="Attach files">＋</button>
+          <button class="icon" id="attach" title="Attach files"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <select id="mode" title="Permission mode (Shift+Tab)">
             <option value="default">Ask permissions</option>
             <option value="acceptEdits">Accept edits</option>
@@ -68,12 +70,8 @@
             <option value="xhigh">Extra high</option>
             <option value="max">Max</option>
           </select>
-          <button id="send" title="Send (Enter)">↑</button>
+          <button id="send" title="Send (Enter)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
         </div>
-      </div>
-      <div class="under">
-        <button class="pill" id="folder">📁 Home folder</button>
-        <label class="pill"><input type="checkbox" id="worktree"> Worktree</label>
       </div>
     </div>
   </section>

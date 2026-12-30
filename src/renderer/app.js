@@ -55,7 +55,7 @@ function refresh() {
   $('#title').textContent = current ? current.title : 'New session';
   $('#usage').textContent = current?.usage || '';
   $('#working').hidden = !current?.running;
-  $('#folder').textContent = `📁 ${shortPath(folder)}`;
+  $('#folder-name').textContent = shortPath(folder);
   $('#folder').title = folder || settings.home;
   $('#worktree').disabled = !!current;
   renderSidebar();
@@ -280,7 +280,7 @@ const termId = 'main';
 
 function ensureTerm() {
   if (term) return;
-  term = new Terminal({ fontFamily: '"JetBrains Mono", "Noto Sans Mono", monospace', fontSize: 13, cursorBlink: true, theme: { background: '#0a0f1c', cursor: '#4f8cff' } });
+  term = new Terminal({ fontFamily: '"JetBrains Mono", "Noto Sans Mono", monospace', fontSize: 13, cursorBlink: true, theme: { background: '#161618', cursor: '#5b93ff' } });
   fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($('#term'));

@@ -205,7 +205,7 @@ function showWindow() {
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 840, minWidth: 780, minHeight: 520,
-    title: 'Xenon', icon: ICON, backgroundColor: '#0e1320', autoHideMenuBar: true,
+    title: 'Xenon', icon: ICON, backgroundColor: '#1f1f21', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
