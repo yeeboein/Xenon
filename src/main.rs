@@ -374,7 +374,7 @@ fn open_term(app: &AppHandle, a: &Value) -> Result<Value, String> {
     let (id, kind, value, bin) = (get("id"), get("kind"), get("value"), st.text("bin"));
     let cmd: Vec<String> = match kind.as_str() {
         "login" => vec![bin, "auth".into(), "login".into()],
-        "cli" => vec![bin],
+        "cli" => vec![bin, "--append-system-prompt".into(), extras::guide(&plugins_dir())],
         "cloud" if value.starts_with('-') => return Err("Description cannot start with \"-\"".into()),
         "cloud" => [vec![bin, "--cloud".into()], if value.is_empty() { vec![] } else { vec![value] }].concat(),
         "teleport" => vec![bin, "--teleport".into()],
