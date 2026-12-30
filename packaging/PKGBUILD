@@ -1,0 +1,40 @@
+# Maintainer: yeeboein
+pkgname=xenon-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Desktop GUI for the claude command line"
+arch=('any')
+url="https://github.com/yeeboein/Xenon"
+license=('custom')
+depends=('electron' 'git' 'python')
+makedepends=('npm')
+optdepends=('xdotool: computer use on X11'
+            'maim: screenshots on X11'
+            'grim: screenshots on wlroots Wayland'
+            'ydotool: computer use on Wayland'
+            'wtype: typing on wlroots Wayland'
+            'imagemagick: smaller screenshots')
+provides=('xenon')
+conflicts=('xenon')
+source=('xenon::git+https://github.com/yeeboein/Xenon.git')
+sha256sums=('SKIP')
+
+pkgver() {
+  cd xenon
+  printf '0.1.0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd xenon
+  npm ci --omit=dev --ignore-scripts --cache "$srcdir/npm-cache"
+}
+
+package() {
+  cd xenon
+  install -d "$pkgdir/usr/lib/xenon"
+  cp -r package.json src assets node_modules "$pkgdir/usr/lib/xenon/"
+  install -Dm755 packaging/xenon "$pkgdir/usr/bin/xenon"
+  install -Dm644 packaging/xenon.desktop "$pkgdir/usr/share/applications/xenon.desktop"
+  install -Dm644 assets/xenon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/xenon.svg"
+  install -Dm644 assets/xenon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/xenon.png"
+}

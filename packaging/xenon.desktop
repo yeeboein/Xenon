@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Xenon
+Comment=Desktop GUI for the claude command line
+Exec=xenon %U
+Icon=xenon
+Categories=Development;
+StartupWMClass=xenon

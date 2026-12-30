@@ -1,0 +1,191 @@
+'use strict';
+// Renders one conversation from the CLI's message stream or a saved transcript.
+class Chat {
+  constructor(key, onAnswer) {
+    this.key = key;
+    this.onAnswer = onAnswer;
+    this.el = h('div', { class: 'transcript', hidden: true });
+    this.tools = new Map();
+    this.asks = new Map();
+    this.live = null;
+    this.stick = true;
+    this.el.addEventListener('scroll', () => { this.stick = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 60; });
+    $('#transcripts').append(this.el);
+  }
+
+  add(node) {
+    this.el.append(node);
+    this.scroll();
+    return node;
+  }
+
+  scroll() {
+    if (this.stick) requestAnimationFrame(() => { this.el.scrollTop = this.el.scrollHeight; });
+  }
+
+  note(text, error) {
+    this.add(h('div', { class: error ? 'note error' : 'note' }, text));
+  }
+
+  user(content) {
+    const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+    const box = h('div', { class: 'msg user' });
+    for (const b of blocks) {
+      if (b.type === 'text') box.append(b.text);
+      else if (b.type === 'image' && b.source?.data) box.append(h('img', { src: `data:${b.source.media_type};base64,${b.source.data}`, alt: 'attachment' }));
+    }
+    if (box.childNodes.length) { this.stick = true; this.add(box); }
+  }
+
+  text(text) {
+    const el = h('div', { class: 'msg md' });
+    markdown(el, text);
+    decorateCode(el);
+    return el;
+  }
+
+  thought(text) {
+    return h('details', { class: 'thought' }, h('summary', {}, 'Thinking'), h('div', {}, text));
+  }
+
+  toolSummary(name, input = {}) {
+    return input.file_path || input.command || input.pattern || input.url || input.query || input.description || input.skill || name.replace(/^mcp__/, '');
+  }
+
+  toolDetail(name, input = {}) {
+    if (name === 'Edit' || name === 'MultiEdit') {
+      const edits = input.edits || [input];
+      return diffBlock(edits.map((e) => `${String(e.old_string || '').split('\n').map((l) => `-${l}`).join('\n')}\n${String(e.new_string || '').split('\n').map((l) => `+${l}`).join('\n')}`).join('\n@@\n'));
+    }
+    if (name === 'Write') return diffBlock(String(input.content || '').split('\n').map((l) => `+${l}`).join('\n'));
+    if (name === 'Bash') return h('pre', {}, input.command || '');
+    if (name === 'ExitPlanMode') { const el = h('div', { class: 'md' }); markdown(el, input.plan || ''); return el; }
+    return h('pre', {}, JSON.stringify(input, null, 2));
+  }
+
+  tool(block, parent) {
+    const name = block.name.startsWith('mcp__') ? block.name.split('__').slice(1).join(' · ') : block.name;
+    const body = h('div', {}, this.toolDetail(block.name, block.input));
+    const el = h('details', { class: parent ? 'tool running subagent' : 'tool running' },
+      h('summary', {}, h('b', {}, name), String(this.toolSummary(block.name, block.input))), body);
+    if (block.name === 'TodoWrite') {
+      el.open = true;
+      body.replaceChildren(...(block.input.todos || []).map((t) => h('div', {}, `${{ completed: '☑', in_progress: '◐' }[t.status] || '☐'} ${t.content}`)));
+    }
+    this.tools.set(block.id, { el, body });
+    this.add(el);
+  }
+
+  toolResult(block) {
+    const tool = this.tools.get(block.tool_use_id);
+    if (!tool) return;
+    tool.el.classList.remove('running');
+    if (block.is_error) tool.el.classList.add('failed');
+    const parts = typeof block.content === 'string' ? [{ type: 'text', text: block.content }] : block.content || [];
+    for (const p of parts) {
+      if (p.type === 'text' && p.text) tool.body.append(h('pre', {}, p.text.slice(0, 20000)));
+      else if (p.type === 'image' && p.source) tool.body.append(h('img', { src: `data:${p.source.media_type};base64,${p.source.data}`, alt: 'tool output' }));
+    }
+    this.scroll();
+  }
+
+  /** Partial output while a reply is being generated. */
+  stream(event) {
+    if (event.type === 'content_block_start' && ['text', 'thinking'].includes(event.content_block.type)) {
+      const thinking = event.content_block.type === 'thinking';
+      const el = thinking ? this.thought('') : h('div', { class: 'msg md' });
+      this.live = { el, thinking, text: '', pending: false };
+      this.add(el);
+    } else if (event.type === 'content_block_delta' && this.live) {
+      this.live.text += event.delta.text || event.delta.thinking || '';
+      if (this.live.pending) return;
+      this.live.pending = true;
+      const live = this.live;
+      requestAnimationFrame(() => {
+        live.pending = false;
+        if (live.thinking) live.el.lastChild.textContent = live.text;
+        else markdown(live.el, live.text);
+        this.scroll();
+      });
+    }
+  }
+
+  assistant(message, parent) {
+    for (const block of message.content || []) {
+      if (block.type === 'text' || block.type === 'thinking') {
+        const value = block.text ?? block.thinking;
+        const live = parent ? null : this.live;
+        if (live) this.live = null;
+        if (!value) { live?.el.remove(); continue; }
+        const el = block.type === 'text' ? this.text(value) : this.thought(value);
+        if (parent) el.classList.add('subagent');
+        if (live) live.el.replaceWith(el);
+        else this.add(el);
+      } else if (block.type === 'tool_use') this.tool(block, parent);
+    }
+  }
+
+  userEcho(message) {
+    if (!Array.isArray(message.content)) return;
+    message.content.filter((b) => b.type === 'tool_result').forEach((b) => this.toolResult(b));
+  }
+
+  replay(entry) {
+    const { type, message } = entry;
+    if (type === 'assistant') this.assistant(message);
+    else if (Array.isArray(message.content) && message.content.some((b) => b.type === 'tool_result')) this.userEcho(message);
+    else this.user(message.content);
+  }
+
+  /** Permission prompt, question or plan approval raised by the CLI. */
+  ask(requestId, req) {
+    const card = h('div', { class: 'ask' });
+    const done = (response) => { card.remove(); this.asks.delete(requestId); this.onAnswer(this, requestId, response); };
+    const allow = (input, extra) => done({ behavior: 'allow', updatedInput: input, ...extra });
+    const deny = (message) => done({ behavior: 'deny', message });
+
+    if (req.tool_name === 'AskUserQuestion') {
+      const fields = (req.input.questions || []).map((q, i) => {
+        const other = h('input', { type: 'text', placeholder: 'Something else…' });
+        const set = h('fieldset', {}, h('b', {}, q.question), (q.options || []).map((o) => h('label', {},
+          h('input', { type: q.multiSelect ? 'checkbox' : 'radio', name: `${requestId}-${i}`, value: o.label }),
+          ` ${o.label} `, h('small', { class: 'dim' }, o.description || ''))), other);
+        return { q, set, other };
+      });
+      const submit = () => {
+        const answers = {};
+        for (const f of fields) {
+          const picked = $$('input:checked', f.set).map((i) => i.value);
+          if (f.other.value.trim()) picked.push(f.other.value.trim());
+          if (!picked.length) return toast('Answer every question first.');
+          answers[f.q.question] = picked.join(', ');
+        }
+        allow({ ...req.input, answers });
+      };
+      card.append(...fields.map((f) => f.set), h('div', { class: 'row' },
+        h('button', { class: 'primary', onclick: submit }, 'Submit'),
+        h('button', { onclick: () => deny('The user dismissed the question.') }, 'Skip')));
+    } else {
+      const plan = req.tool_name === 'ExitPlanMode';
+      card.append(h('h4', {}, plan ? 'Ready to start?' : `Allow ${req.display_name || req.tool_name}?`),
+        this.toolDetail(req.tool_name, req.input),
+        h('div', { class: 'row' },
+          h('button', { class: 'primary', onclick: () => allow(req.input) }, plan ? 'Approve plan' : 'Allow once'),
+          !plan && req.permission_suggestions?.length
+            ? h('button', { onclick: () => allow(req.input, { updatedPermissions: req.permission_suggestions }) }, 'Always allow') : null,
+          h('button', { class: 'danger', onclick: () => deny(plan ? 'Keep planning.' : 'The user denied this action.') }, plan ? 'Keep planning' : 'Deny')));
+    }
+    this.asks.set(requestId, card);
+    this.stick = true;
+    this.add(card);
+  }
+
+  cancelAsk(requestId) {
+    this.asks.get(requestId)?.remove();
+    this.asks.delete(requestId);
+  }
+
+  clearAsks() {
+    [...this.asks.keys()].forEach((id) => this.cancelAsk(id));
+  }
+}

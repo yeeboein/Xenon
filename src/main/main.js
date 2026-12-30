@@ -1,0 +1,272 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, Tray, Notification, globalShortcut, nativeImage } = require('electron');
+const { spawn, execFile } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { Session } = require('./session');
+const history = require('./history');
+const ext = require('./extensions');
+const { isDue } = require('./schedule');
+
+const ROOT = path.join(__dirname, '..', '..');
+const ICON = path.join(ROOT, 'assets', 'xenon.png');
+const unpacked = (p) => p.replace('app.asar', 'app.asar.unpacked');
+
+let win = null;
+let tray = null;
+let quitting = false;
+const sessions = new Map();
+const terms = new Map();
+const allowedRoots = new Set();
+
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+const DEFAULTS = { theme: 'dark', bin: 'claude', model: '', effort: '', mode: 'default', allowBypass: false, computerUse: false, closeToTray: true, recent: [], titles: {}, tasks: [] };
+let settings = { ...DEFAULTS };
+
+// Apps started from a launcher often miss the per-user bin folders.
+process.env.PATH = [process.env.PATH, path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.npm-global', 'bin')].filter(Boolean).join(path.delimiter);
+
+function loadSettings() {
+  try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { /* first run */ }
+}
+function saveSettings(patch) {
+  settings = { ...settings, ...patch };
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(`${settingsFile()}.tmp`, JSON.stringify(settings, null, 2), { mode: 0o600 });
+  fs.renameSync(`${settingsFile()}.tmp`, settingsFile());
+  return settings;
+}
+
+const emit = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data); };
+
+/** Folder picked by the user, or found in their session history. */
+function trust(dir) {
+  if (dir) allowedRoots.add(path.resolve(dir));
+}
+function checkDir(dir) {
+  if (!dir) return os.homedir();
+  const full = path.resolve(dir);
+  if (!allowedRoots.has(full) || !fs.existsSync(full)) throw new Error(`Folder not available: ${full}`);
+  return full;
+}
+function inside(root, file) {
+  const base = fs.realpathSync(checkDir(root));
+  const full = fs.realpathSync(path.resolve(base, file));
+  if (full !== base && !full.startsWith(base + path.sep)) throw new Error('outside the project folder');
+  return full;
+}
+
+function notify(title, body) {
+  if (!Notification.isSupported() || (win && win.isFocused())) return;
+  const n = new Notification({ title, body, icon: ICON });
+  n.on('click', showWindow);
+  n.show();
+}
+
+function startSession({ key, cwd, mode, model, effort, resume, worktree }) {
+  if (sessions.has(key)) sessions.get(key).kill();
+  const mcpConfig = settings.computerUse
+    ? { mcpServers: { computer: { command: process.execPath, args: [unpacked(path.join(ROOT, 'src', 'computer-use.js'))], env: { ELECTRON_RUN_AS_NODE: '1' } } } }
+    : null;
+  const s = new Session({ bin: settings.bin, cwd: checkDir(cwd), mode, model, effort, resume, worktree, allowBypass: settings.allowBypass, mcpConfig });
+  sessions.set(key, s);
+  s.on('ready', (info) => emit('session:ready', { key, info }));
+  s.on('message', (msg) => {
+    emit('session:message', { key, msg });
+    if (msg.type === 'result') notify('Xenon', 'Your task has finished.');
+    if (msg.type === 'control_request') notify('Xenon needs you', 'A permission request is waiting.');
+  });
+  s.on('exit', (info) => {
+    if (sessions.get(key) === s) sessions.delete(key);
+    emit('session:exit', { key, ...info });
+  });
+}
+
+function openTerm({ id, cwd, kind, value }) {
+  closeTerm(id);
+  const shellCmd = [process.env.SHELL || '/bin/bash'];
+  const commands = {
+    shell: shellCmd,
+    login: [settings.bin, 'auth', 'login'],
+    cli: [settings.bin],
+    cloud: [settings.bin, '--cloud', ...(value ? [value] : [])],
+    teleport: [settings.bin, '--teleport'],
+  };
+  const cmd = commands[kind] || shellCmd;
+  if (kind === 'cloud' && value && value.startsWith('-')) throw new Error('Description cannot start with "-"');
+  const p = spawn('python3', [unpacked(path.join(ROOT, 'src', 'terminal_bridge.py')), ...cmd], { cwd: checkDir(cwd), stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+  p.stdout.setEncoding('utf8');
+  p.stdout.on('data', (data) => emit('term:data', { id, data }));
+  p.stderr.on('data', (data) => emit('term:data', { id, data: String(data) }));
+  p.stdin.on('error', () => {});
+  p.stdio[3].on('error', () => {});
+  p.on('error', (e) => emit('term:data', { id, data: `\r\n${e.message}\r\n` }));
+  p.on('close', (code) => { if (terms.get(id) === p) { terms.delete(id); emit('term:exit', { id, code }); } });
+  terms.set(id, p);
+}
+function closeTerm(id) {
+  const p = terms.get(id);
+  if (p) { terms.delete(id); p.kill(); }
+}
+
+const git = (cwd, args) => new Promise((resolve) => {
+  execFile('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, maxBuffer: 16 * 1024 * 1024 }, (err, out) => resolve({ ok: !err, out: out || '' }));
+});
+
+const handlers = {
+  'settings:get': () => ({ ...settings, home: os.homedir(), version: app.getVersion() }),
+  'settings:set': (patch) => {
+    const allowed = Object.fromEntries(Object.entries(patch).filter(([k]) => k in DEFAULTS && k !== 'recent'));
+    return saveSettings(allowed);
+  },
+  'folder:pick': async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled) return null;
+    const dir = r.filePaths[0];
+    trust(dir);
+    saveSettings({ recent: [dir, ...settings.recent.filter((d) => d !== dir)].slice(0, 8) });
+    return dir;
+  },
+  'files:pick': async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+    return r.canceled ? [] : r.filePaths;
+  },
+  'session:start': startSession,
+  'session:send': ({ key, content }) => sessions.get(key)?.send(content),
+  'session:respond': ({ key, requestId, response }) => sessions.get(key)?.respond(requestId, response),
+  'session:control': ({ key, request }) => {
+    if (!['interrupt', 'set_permission_mode', 'set_model'].includes(request.subtype)) throw new Error('bad request');
+    return sessions.get(key)?.control(request);
+  },
+  'session:stop': ({ key }) => sessions.get(key)?.kill(),
+  'history:list': async () => {
+    const list = await history.listSessions();
+    list.forEach((s) => { trust(s.cwd); if (settings.titles[s.id]) s.title = settings.titles[s.id]; });
+    return list;
+  },
+  'history:load': (file) => history.loadTranscript(file),
+  'history:delete': (file) => shell.trashItem(history.checkTranscript(file)),
+
+  'project:diff': async (cwd) => {
+    const dir = checkDir(cwd);
+    const status = await git(dir, ['status', '--porcelain', '--untracked-files=all']);
+    if (!status.ok) return { repo: false };
+    const head = await git(dir, ['rev-parse', '--verify', 'HEAD']);
+    const diff = await git(dir, ['diff', '--no-ext-diff', '--no-textconv', ...(head.ok ? ['HEAD'] : ['--cached'])]);
+    return { repo: true, status: status.out, diff: diff.out.slice(0, 600000) };
+  },
+  'project:list': ({ cwd, dir }) => {
+    const full = inside(cwd, dir || '.');
+    return fs.readdirSync(full, { withFileTypes: true })
+      .filter((e) => e.name !== '.git' && e.name !== 'node_modules')
+      .map((e) => ({ name: e.name, dir: e.isDirectory() }))
+      .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name));
+  },
+  'project:read': ({ cwd, file }) => {
+    const full = inside(cwd, file);
+    if (fs.statSync(full).size > 800000) return { text: '(file too large to preview)' };
+    return { text: fs.readFileSync(full, 'utf8') };
+  },
+  'project:open': ({ cwd, file }) => shell.openPath(inside(cwd, file || '.')),
+
+  'ext:plugins': (cwd) => ext.api(settings.bin).plugins(checkDir(cwd)),
+  'ext:plugin': ({ action, id, cwd }) => ext.api(settings.bin).pluginAction(action, id, checkDir(cwd)),
+  'ext:market': ({ action, value, cwd }) => ext.api(settings.bin).marketplaceAction(action, value, checkDir(cwd)),
+  'ext:mcp': (cwd) => ext.api(settings.bin).mcp(checkDir(cwd)),
+  'ext:mcpAdd': ({ server, cwd }) => ext.api(settings.bin).mcpAdd(server, checkDir(cwd)),
+  'ext:mcpRemove': ({ name, cwd }) => ext.api(settings.bin).mcpRemove(name, checkDir(cwd)),
+  'ext:skills': (cwd) => ext.skills(cwd && checkDir(cwd)),
+  'memory:read': ({ scope, cwd }) => {
+    try { return fs.readFileSync(ext.memoryPath(scope, cwd && checkDir(cwd)), 'utf8'); } catch (e) {
+      if (e.code === 'ENOENT') return '';
+      throw e;
+    }
+  },
+  'memory:write': ({ scope, cwd, text }) => {
+    const file = ext.memoryPath(scope, cwd && checkDir(cwd));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, String(text));
+  },
+
+  'term:open': openTerm,
+  'term:input': ({ id, data }) => terms.get(id)?.stdin.write(data),
+  'term:resize': ({ id, rows, cols }) => terms.get(id)?.stdio[3].write(`${Number(rows) | 0} ${Number(cols) | 0}\n`),
+  'term:close': ({ id }) => closeTerm(id),
+  'link:open': (url) => { if (/^(https?|mailto):/i.test(url)) return shell.openExternal(url); },
+};
+
+function showWindow() {
+  if (!win) return createWindow();
+  win.show();
+  win.focus();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 840, minWidth: 780, minHeight: 520,
+    title: 'Xenon', icon: ICON, backgroundColor: '#0e1320', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => { handlers['link:open'](url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.on('close', (e) => {
+    if (!quitting && settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
+  });
+  win.on('closed', () => { win = null; });
+}
+
+function quickEntry() {
+  showWindow();
+  emit('app:quick', {});
+}
+
+function runDueTasks() {
+  for (const task of settings.tasks) {
+    if (!isDue(task)) continue;
+    saveSettings({ tasks: settings.tasks.map((t) => (t.id === task.id ? { ...t, lastRun: Date.now() } : t)) });
+    emit('app:task', task);
+  }
+}
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', showWindow);
+  app.whenReady().then(() => {
+    loadSettings();
+    settings.recent.forEach(trust);
+    settings.tasks.forEach((t) => trust(t.cwd));
+    trust(os.homedir());
+    for (const [name, fn] of Object.entries(handlers)) {
+      ipcMain.handle(name, (event, arg) => {
+        if (!win || event.sender !== win.webContents) throw new Error('unknown sender');
+        return fn(arg);
+      });
+    }
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    ]));
+    createWindow();
+    try {
+      tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 22, height: 22 }));
+      tray.setToolTip('Xenon');
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Open Xenon', click: showWindow },
+        { label: 'New session', click: quickEntry },
+        { type: 'separator' },
+        { label: 'Quit', click: () => app.quit() },
+      ]));
+      tray.on('click', showWindow);
+    } catch { tray = null; }
+    globalShortcut.register('CommandOrControl+Alt+Space', quickEntry);
+    setInterval(runDueTasks, 30000);
+  });
+  app.on('before-quit', () => { quitting = true; });
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+    sessions.forEach((s) => s.kill());
+    terms.forEach((p) => p.kill());
+  });
+  app.on('window-all-closed', () => app.quit());
+}

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<title>Xenon</title>
+<link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand"><img src="mascot.svg" alt=""><span>Xenon</span></div>
+  <button class="nav" id="new-session">＋ New session <kbd>Ctrl N</kbd></button>
+  <button class="nav" data-view="chat">⌂ Code</button>
+  <button class="nav" data-view="customize">✦ Customize</button>
+  <button class="nav" data-view="cloud">☁ Cloud</button>
+  <button class="nav" data-view="scheduled">◷ Scheduled</button>
+  <input id="search" type="search" placeholder="Search sessions">
+  <div id="sessions"></div>
+  <button class="nav" data-view="settings">⚙ Settings</button>
+</aside>
+
+<main>
+  <header>
+    <button class="icon" id="toggle-sidebar" title="Toggle sidebar (Ctrl+B)">☰</button>
+    <div id="title">New session</div>
+    <span id="usage"></span>
+    <button class="tab" data-panel="changes">Changes</button>
+    <button class="tab" data-panel="files">Files</button>
+    <button class="tab" data-panel="terminal">Terminal</button>
+  </header>
+
+  <section id="view-chat" class="view">
+    <div id="welcome">
+      <img src="mascot.svg" alt="Xen, the Xenon mascot" class="mascot">
+      <h1>What shall we build?</h1>
+      <p>Pick a folder, then describe the task.</p>
+    </div>
+    <div id="transcripts"></div>
+    <div id="composer-wrap">
+      <div id="working" hidden><img src="mascot.svg" alt=""><span>Working…</span><span class="hint">Esc to stop</span></div>
+      <div id="composer">
+        <div id="slash" class="menu" hidden></div>
+        <div id="chips"></div>
+        <textarea id="input" rows="1" placeholder="Describe a task, or type / for commands"></textarea>
+        <div class="bar">
+          <button class="icon" id="attach" title="Attach files">＋</button>
+          <select id="mode" title="Permission mode (Shift+Tab)">
+            <option value="default">Ask permissions</option>
+            <option value="acceptEdits">Accept edits</option>
+            <option value="plan">Plan mode</option>
+            <option value="auto">Auto mode</option>
+            <option value="bypassPermissions">Bypass permissions</option>
+          </select>
+          <span class="grow"></span>
+          <select id="model" title="Model">
+            <option value="">Default model</option>
+            <option value="fable">Fable</option>
+            <option value="opus">Opus</option>
+            <option value="sonnet">Sonnet</option>
+            <option value="haiku">Haiku</option>
+          </select>
+          <select id="effort" title="Effort (applies to new sessions)">
+            <option value="">Default effort</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="xhigh">Extra high</option>
+            <option value="max">Max</option>
+          </select>
+          <button id="send" title="Send (Enter)">↑</button>
+        </div>
+      </div>
+      <div class="under">
+        <button class="pill" id="folder">📁 Home folder</button>
+        <label class="pill"><input type="checkbox" id="worktree"> Worktree</label>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-customize" class="view page" hidden></section>
+  <section id="view-cloud" class="view page" hidden></section>
+  <section id="view-scheduled" class="view page" hidden></section>
+  <section id="view-settings" class="view page" hidden></section>
+</main>
+
+<aside id="panel" hidden>
+  <div id="panel-body"></div>
+  <div id="term" hidden></div>
+</aside>
+
+<div id="toast" hidden></div>
+
+<script src="../../node_modules/marked/lib/marked.umd.js"></script>
+<script src="../../node_modules/dompurify/dist/purify.min.js"></script>
+<script src="../../node_modules/@highlightjs/cdn-assets/highlight.min.js"></script>
+<script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="util.js"></script>
+<script src="chat.js"></script>
+<script src="pages.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

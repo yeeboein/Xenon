@@ -1,0 +1,157 @@
+'use strict';
+// Customize, Cloud, Scheduled and Settings pages.
+const Pages = (() => {
+  let tab = 'plugins';
+  let ctx;
+
+  const title = (text) => h('h2', {}, text);
+  const card = (name, detail, ...actions) => h('div', { class: 'card' }, h('div', {}, h('b', {}, name), h('small', {}, detail || '')), actions);
+  const button = (label, fn, cls) => h('button', {
+    class: cls,
+    onclick: async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await fn(); } finally { b.disabled = false; }
+    },
+  }, label);
+  const report = (r, ok) => toast(r.ok ? ok : (r.err || r.out).trim().slice(0, 600));
+
+  async function plugins(body) {
+    body.append(h('p', { class: 'dim' }, 'Loading…'));
+    const cwd = ctx.cwd();
+    const data = await call('ext:plugins', cwd);
+    const act = (action, id) => async () => { report(await call('ext:plugin', { action, id, cwd }), `${action}: ${id}. New sessions will pick this up.`); render('customize'); };
+    const market = h('input', { type: 'text', placeholder: 'owner/repo, git URL or local path' });
+    const filter = h('input', { type: 'text', placeholder: 'Filter available plugins' });
+    const list = h('div');
+    const fill = () => {
+      const q = filter.value.toLowerCase();
+      list.replaceChildren(...data.available.filter((p) => `${p.pluginId || p.name} ${p.description}`.toLowerCase().includes(q)).slice(0, 60)
+        .map((p) => card(p.name, p.description, button('Install', act('install', p.pluginId || p.name), 'primary'))));
+    };
+    filter.addEventListener('input', fill);
+    fill();
+    body.replaceChildren(
+      data.error ? h('p', { class: 'note error' }, data.error) : '',
+      h('h3', {}, 'Installed'),
+      ...(data.installed.length ? data.installed.map((p) => card(p.id, `${p.scope || ''} ${p.version === 'unknown' ? '' : p.version || ''}`,
+        button(p.enabled ? 'Disable' : 'Enable', act(p.enabled ? 'disable' : 'enable', p.id)),
+        /@(builtin|synced)$/.test(p.id) ? null : [button('Update', act('update', p.id)), button('Remove', act('uninstall', p.id), 'danger')])) : [h('p', { class: 'dim' }, 'Nothing installed yet.')]),
+      h('h3', {}, 'Marketplaces'),
+      ...data.marketplaces.map((m) => card(m.name, m.repo || m.url || m.path || m.source,
+        button('Remove', async () => { report(await call('ext:market', { action: 'remove', value: m.name, cwd }), 'Removed'); render('customize'); }, 'danger'))),
+      h('div', { class: 'form' }, market, button('Add marketplace', async () => { report(await call('ext:market', { action: 'add', value: market.value, cwd }), 'Marketplace added'); render('customize'); })),
+      h('h3', {}, 'Available'), h('div', { class: 'form' }, filter), list,
+    );
+  }
+
+  async function connectors(body) {
+    body.append(h('p', { class: 'dim' }, 'Checking servers…'));
+    const cwd = ctx.cwd();
+    const data = await call('ext:mcp', cwd);
+    const name = h('input', { type: 'text', placeholder: 'Name' });
+    const transport = h('select', {}, h('option', { value: 'stdio' }, 'Local command'), h('option', { value: 'http' }, 'Remote (HTTP)'), h('option', { value: 'sse' }, 'Remote (SSE)'));
+    const target = h('input', { type: 'text', placeholder: 'Command or URL' });
+    const env = h('input', { type: 'text', placeholder: 'ENV=value or "Header: value" (optional)' });
+    const scope = h('select', {}, h('option', { value: 'user' }, 'All projects'), h('option', { value: 'local' }, 'This folder, just me'), h('option', { value: 'project' }, 'This folder, shared'));
+    const add = async () => {
+      const extra = env.value.trim() ? [env.value.trim()] : [];
+      const server = { name: name.value, transport: transport.value, target: target.value, scope: scope.value, [transport.value === 'stdio' ? 'env' : 'headers']: extra };
+      report(await call('ext:mcpAdd', { server, cwd }), 'Server added');
+      render('customize');
+    };
+    body.replaceChildren(
+      h('p', { class: 'dim' }, 'Local and remote MCP servers, plus any connectors linked to your account.'),
+      data.error ? h('p', { class: 'note error' }, data.error) : '',
+      ...(data.servers.length ? data.servers.map((s) => card(s.name, `${s.target} — ${s.status}`,
+        button('Remove', async () => { report(await call('ext:mcpRemove', { name: s.name, cwd }), 'Removed'); render('customize'); }, 'danger'))) : [h('p', { class: 'dim' }, 'No servers yet.')]),
+      h('h3', {}, 'Add a server'), h('div', { class: 'form' }, name, transport, target, env, scope, button('Add', add, 'primary')),
+    );
+  }
+
+  async function skills(body) {
+    const list = await call('ext:skills', ctx.cwd());
+    body.replaceChildren(...(list.length ? list.map((s) => card(s.name, `${s.scope} — ${s.description}`)) : [h('p', { class: 'dim' }, 'No skills found in your personal or project skills folders.')]));
+  }
+
+  async function memory(body) {
+    const cwd = ctx.cwd();
+    const scope = h('select', {}, h('option', { value: 'global' }, 'Instructions for all projects'), cwd ? h('option', { value: 'project' }, 'Instructions for this folder') : null);
+    const text = h('textarea', { class: 'wide', spellcheck: false });
+    const load = async () => { text.value = await call('memory:read', { scope: scope.value, cwd }); };
+    scope.addEventListener('change', load);
+    await load();
+    body.replaceChildren(h('div', { class: 'form' }, scope, button('Save', async () => { await call('memory:write', { scope: scope.value, cwd, text: text.value }); toast('Saved'); }, 'primary')), h('p'), text);
+  }
+
+  function customize(root) {
+    const tabs = { plugins: ['Plugins', plugins], connectors: ['Connectors', connectors], skills: ['Skills', skills], memory: ['Memory', memory] };
+    const body = h('div');
+    root.append(title('Customize'), h('div', { class: 'tabs' }, Object.entries(tabs).map(([id, [label]]) =>
+      h('button', { class: id === tab ? 'tab active' : 'tab', onclick: () => { tab = id; render('customize'); } }, label))), body);
+    tabs[tab][1](body).catch((e) => body.replaceChildren(h('p', { class: 'note error' }, e.message)));
+  }
+
+  function cloud(root) {
+    const task = h('input', { type: 'text', placeholder: 'What should the cloud session do?' });
+    root.append(title('Cloud'),
+      h('p', { class: 'dim' }, 'Cloud sessions run on remote servers against your repository. They open in the terminal panel.'),
+      h('div', { class: 'form' }, task, button('Start cloud session', () => ctx.terminal('cloud', task.value.trim()), 'primary')),
+      h('h3', {}, 'Continue a cloud session here'), card('Teleport', 'Pull a web session down into this folder.', button('Choose session', () => ctx.terminal('teleport'))),
+      card('Web', 'Open your cloud sessions in the browser.', button('Open', () => call('link:open', 'https://claude.ai/code'))),
+      card('Account connectors', 'Manage the connectors and plugins linked to your account.', button('Open', () => call('link:open', 'https://claude.ai/settings/connectors'))),
+    );
+  }
+
+  function scheduled(root) {
+    const s = ctx.settings();
+    const name = h('input', { type: 'text', placeholder: 'Task name' });
+    const prompt = h('textarea', { rows: 3, placeholder: 'Prompt to run' });
+    const every = h('select', {}, ['hourly', 'daily', 'weekly'].map((v) => h('option', { value: v }, v)));
+    every.value = 'daily';
+    const day = h('select', {}, ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, i) => h('option', { value: i }, d)));
+    const time = h('input', { type: 'time', value: '09:00' });
+    const save = async (tasks) => { await ctx.save({ tasks }); render('scheduled'); };
+    root.append(title('Scheduled tasks'),
+      h('p', { class: 'dim' }, `Tasks run in ${ctx.cwd() || 'your home folder'} while Xenon is open or in the tray, and use your usual permission prompts.`),
+      ...s.tasks.map((t) => card(t.name, `${t.every}${t.every === 'hourly' ? '' : ` at ${t.time}`} — ${t.prompt}`,
+        button('Run now', () => ctx.runTask(t)),
+        button(t.enabled ? 'Pause' : 'Resume', () => save(s.tasks.map((x) => (x.id === t.id ? { ...x, enabled: !x.enabled } : x)))),
+        button('Delete', () => save(s.tasks.filter((x) => x.id !== t.id)), 'danger'))),
+      h('h3', {}, 'New task'),
+      h('div', { class: 'form' }, name, prompt, every, day, time, button('Add', () => {
+        if (!name.value.trim() || !prompt.value.trim()) return toast('A task needs a name and a prompt.');
+        return save([...s.tasks, { id: crypto.randomUUID(), name: name.value.trim(), prompt: prompt.value.trim(), every: every.value, day: Number(day.value), time: time.value, cwd: ctx.cwd(), enabled: true, created: Date.now() }]);
+      }, 'primary')),
+    );
+  }
+
+  function settings(root) {
+    const s = ctx.settings();
+    const row = (label, help, control) => h('div', { class: 'setting' }, h('div', {}, label, h('small', {}, help)), control);
+    const toggle = (key) => h('input', { type: 'checkbox', checked: s[key], onchange: (e) => ctx.save({ [key]: e.target.checked }) });
+    const theme = h('select', { onchange: (e) => ctx.save({ theme: e.target.value }) }, h('option', { value: 'dark' }, 'Dark'), h('option', { value: 'light' }, 'Light'));
+    theme.value = s.theme;
+    const bin = h('input', { type: 'text', value: s.bin, onchange: (e) => ctx.save({ bin: e.target.value.trim() || 'claude' }) });
+    root.append(title('Settings'),
+      row('Theme', 'Appearance of the app.', theme),
+      row('Computer use', 'Let sessions see your screen and control mouse and keyboard. Each action still follows the permission mode. Applies to new sessions.', toggle('computerUse')),
+      row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
+      row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
+      row('CLI command', 'Name or full path of the command line tool.', bin),
+      row('Account', 'Sign in from the terminal panel.', button('Sign in', () => ctx.terminal('login'))),
+      row('Full terminal interface', 'For any command the graphical view does not cover.', button('Open', () => ctx.terminal('cli'))),
+      h('p', { class: 'dim' }, `Xenon ${s.version} · Ctrl+Alt+Space opens a new session from anywhere (X11 and supporting Wayland desktops).`),
+    );
+  }
+
+  const views = { customize, cloud, scheduled, settings };
+  function render(view) {
+    const root = $(`#view-${view}`);
+    if (!views[view] || root.hidden) return;
+    root.replaceChildren();
+    views[view](root);
+  }
+
+  return { init: (c) => { ctx = c; }, render };
+})();
