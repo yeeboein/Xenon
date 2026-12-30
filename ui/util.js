@@ -28,8 +28,12 @@ function toast(text) {
 window.addEventListener('unhandledrejection', (e) => toast(String(e.reason?.message || e.reason).replace(/^Error invoking remote method '[^']+': /, '')));
 
 // Remote images are dropped by the CSP; forms and styles are not wanted in replies.
+// The only classes a reply may set are the ones naming a code block's language.
+DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
+  if (data.attrName === 'class' && !(node.nodeName === 'CODE' && /^language-[\w+#-]+( display)?$/.test(data.attrValue))) data.keepAttr = false;
+});
 function markdown(el, text) {
-  el.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'id', 'class'], ADD_ATTR: (name, tag) => tag === 'code' && name === 'class' });
+  el.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'id'] });
 }
 
 const imageCache = new Map();
@@ -61,7 +65,7 @@ function localImages(el, cwd) {
 }
 
 function decorateCode(el) {
-  for (const code of $$('pre code', el)) {
+  for (const code of $$('pre code:not(.language-math):not(.language-mermaid)', el)) {
     hljs.highlightElement(code);
     const copy = h('button', { class: 'copy', onclick: () => { navigator.clipboard.writeText(code.textContent); copy.textContent = 'Copied'; } }, 'Copy');
     code.parentElement.append(copy);

@@ -44,8 +44,17 @@ async function ensureProcess(state) {
   }
 }
 
+/** Each chat keeps its own half-written message. */
+function swapDraft(next) {
+  if (next === current) return;
+  Extras.keep(current, input.value);
+  input.value = Extras.draft(next);
+  autosize();
+}
+
 /** Focus a session, putting it in the focused column if it is not on screen. */
 function show(state, split = false) {
+  swapDraft(state);
   if (state && !columns.includes(state)) {
     if (split && columns.length && columns.length < MAX_COLUMNS) columns.push(state);
     else {
@@ -103,6 +112,7 @@ function refresh() {
 const shortPath = (p) => (!p || p === settings.home ? 'Home folder' : p.replace(`${settings.home}/`, '~/'));
 
 function newSession() {
+  swapDraft(null);
   current = null;
   layoutColumns();
   switchView('chat');
@@ -116,6 +126,7 @@ async function openHistory(item, split = false) {
   const state = newState(item.cwd, { id: item.id, title: item.title, mode: settings.mode });
   show(state, split);
   (await call('history:load', item.file)).forEach((e) => state.chat.replay(e));
+  Extras.bars(state.chat);
   state.chat.stick = true;
   state.chat.scroll();
 }
@@ -373,6 +384,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
     const said = chat.entries.at(-1)?.message.content;
     const repeated = Array.isArray(said) && said.some((b) => b.type === 'text' && b.text === msg.result);
     if (msg.is_error && !repeated) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
+    Extras.bar(chat, Extras.cost(state, msg));
     state.window = Math.max(state.window, ...Object.values(msg.modelUsage || {}).map((m) => m.contextWindow || 0));
     loadHistory();
     refresh();
@@ -560,13 +572,15 @@ $('#model').addEventListener('change', async () => {
 });
 $('#effort').addEventListener('change', () => saveSettings({ effort: $('#effort').value }));
 
-input.addEventListener('input', () => { autosize(); slashIndex = 0; renderSlash(); });
+input.addEventListener('input', () => { autosize(); slashIndex = 0; renderSlash(); Extras.typed(); Extras.keep(current, input.value); });
 input.addEventListener('keydown', (e) => {
   const matches = $('#slash').hidden ? [] : slashMatches();
   if (matches.length && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
     e.preventDefault();
     slashIndex = (slashIndex + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
     renderSlash();
+  } else if (!matches.length && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && Extras.recall(e.key === 'ArrowUp' ? 1 : -1)) {
+    e.preventDefault();
   } else if (matches.length && (e.key === 'Tab' || (e.key === 'Enter' && input.value !== matches[slashIndex].text))) {
     e.preventDefault();
     matches[slashIndex].insert();
@@ -591,6 +605,8 @@ document.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (Live.open) { if (e.key === 'Escape') Live.close(); return; }
   if (e.key === 'Escape') { if (!$('#slash').hidden) $('#slash').hidden = true; else stop(); }
+  else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); Extras.jump(e.key === 'ArrowUp' ? -1 : 1); }
+  else if (ctrl && !e.shiftKey && e.key === 'f') { e.preventDefault(); Extras.find(); }
   else if (ctrl && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); ChatSearch.open(); }
   else if (ctrl && e.key === 'k') { e.preventDefault(); Palette.toggle(); }
   else if (ctrl && e.key === 'n') { e.preventDefault(); newSession(); }

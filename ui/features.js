@@ -7,10 +7,10 @@
 /** Branch the conversation just before a message and put its text back in the box. */
 function editMessage(chat, meta) {
   const source = open.get(chat.key);
-  if (!source) return;
-  if (source.running) { toast('Wait for the current task to finish, or stop it first.'); return; }
+  if (!source) return false;
+  if (source.running) { toast('Wait for the current task to finish, or stop it first.'); return false; }
   const fork = !!(meta.anchor && source.id);
-  if (!fork && meta.index > 0) { toast('This message cannot be branched from.'); return; }
+  if (!fork && meta.index > 0) { toast('This message cannot be branched from.'); return false; }
   const state = newState(source.cwd, {
     title: `${source.title} (edited)`, mode: source.mode, model: source.model,
     forkFrom: fork ? source.id : '', resumeAt: fork ? meta.anchor : '',
@@ -20,6 +20,7 @@ function editMessage(chat, meta) {
   input.value = meta.text;
   autosize();
   input.focus();
+  return true;
 }
 
 async function undoTo(meta) {

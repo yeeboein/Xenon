@@ -9,6 +9,7 @@ mod project;
 mod rim;
 mod session;
 mod skills;
+mod speech;
 mod terminal;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -59,7 +60,8 @@ fn defaults() -> Map<String, Value> {
         "computerUse": false, "closeToTray": true, "showCli": false, "accent": "#5b93ff", "warnAt": 80, "holdTasks": true,
         "notifyButtons": true, "pauseOnMouse": true, "allowApps": "", "recordReplay": true, "prompts": [], "pinned": [],
         "previewUrl": "http://localhost:3000", "uncategorisedCollapsed": false, "groups": [], "sessionGroup": {}, "limits": null,
-        "recent": [], "titles": {}, "tasks": [], "autoBash": false, "blockedCommands": "sudo, rm, mkfs, dd, shutdown, reboot", "displayName": "", "picture": "", "extraModels": []
+        "recent": [], "titles": {}, "tasks": [], "autoBash": false, "blockedCommands": "sudo, rm, mkfs, dd, shutdown, reboot", "displayName": "", "picture": "", "extraModels": [],
+        "stars": []
     }).as_object().cloned().unwrap()
 }
 
@@ -726,6 +728,7 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "ext:mcp" => extensions::mcp_list(&bin(), &st.dir(&plain())?),
         "ext:mcpAdd" => extensions::mcp_add(&bin(), &a["server"], &dir("cwd")?)?,
         "ext:mcpRemove" => extensions::mcp_remove(&bin(), &s("name"), &dir("cwd")?)?,
+        "speak" => { speech::speak(&plain())?; Value::Null }
         "skill:dir" => json!(skills::dir()),
         "skill:read" => json!(fs::read_to_string(skills::own(&skills::dir(), &plain())?.join("SKILL.md")).map_err(io)?),
         "skill:save" => json!(skills::save(&skills::dir(), &s("name"), &s("text"), a["replace"] == true)?),

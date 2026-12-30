@@ -42,6 +42,7 @@ class Chat {
     if (!box.childNodes.length) return;
     const meta = { anchor: this.lastAssistant, index: this.entries.length, text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n'), ...undo };
     this.entries.push({ type: 'user', message: { content: blocks } });
+    this.lastMeta = meta;
     this.stick = true;
     this.add(box);
     this.add(h('div', { class: 'msg-actions' },
@@ -55,7 +56,9 @@ class Chat {
     const el = h('div', { class: 'msg md' });
     markdown(el, text);
     localImages(el, this.cwd);
+    el.dataset.md = text;
     decorateCode(el);
+    Extras.enrich(el);
     return el;
   }
 
