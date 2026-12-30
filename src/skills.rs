@@ -79,7 +79,7 @@ pub fn fetch(source: &str, cache: &Path) -> Result<Vec<Value>, String> {
 }
 
 /// Copy regular files only: a link in a downloaded skill could point at your private files.
-fn copy(from: &Path, to: &Path, budget: &mut u64) -> Result<(), String> {
+pub fn copy(from: &Path, to: &Path, budget: &mut u64) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for e in fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
         let kind = e.file_type().map_err(|e| e.to_string())?;

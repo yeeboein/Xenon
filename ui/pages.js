@@ -186,6 +186,7 @@ const Pages = (() => {
         h('textarea', { rows: 2, value: s.blockedCommands, onchange: (e) => ctx.save({ blockedCommands: e.target.value }) })) : null),
       group('App',
       row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
+      row('Name chats automatically', 'Asks a small model for a short title after the first reply. Uses a little of your plan.', toggle('autoTitle')),
       row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
       row('Usage warning at', 'Notify when this share of a plan limit is used.', h('select', { onchange: (e) => ctx.save({ warnAt: Number(e.target.value) }) },
         [50, 70, 80, 90, 95].map((n) => h('option', { value: n, selected: n === s.warnAt }, `${n}%`)))),
@@ -194,6 +195,7 @@ const Pages = (() => {
       row('CLI command', 'Name or full path of the command line tool.', bin),
       row('Full terminal interface', 'For any command the graphical view does not cover.', button('Open', () => ctx.terminal('cli')))),
       h('h3', {}, 'Skills'), Skills.panel(ctx.cwd()),
+      Organise.settingsSection(),
       h('h3', {}, 'Plugins'), pluginList, h('div', { class: 'form' }, button('Open the plugin store', openStore)),
       h('h3', {}, 'Saved prompts'),
       ...(s.prompts.length ? s.prompts.map((p) => card(p.name, p.text.slice(0, 160), button('Delete', async () => { await ctx.save({ prompts: s.prompts.filter((x) => x.id !== p.id) }); render('settings'); }, 'danger')))

@@ -78,6 +78,20 @@ pub fn notify(title: &str, body: &str) {
     }
 }
 
+/// A notification that runs `on_open` when it is clicked.
+pub fn notify_open(title: &str, body: &str, on_open: impl FnOnce() + Send + 'static) {
+    let (title, body) = (title.to_string(), body.to_string());
+    if !has("notify-send") { return; }
+    std::thread::spawn(move || {
+        let out = Command::new("notify-send").args(["-a", "Xenon", "-A", "default=Open", "--", &title, &body]).stderr(Stdio::null()).output();
+        match out {
+            Ok(o) if String::from_utf8_lossy(&o.stdout).trim() == "default" => on_open(),
+            Ok(o) if o.status.success() => {}
+            _ => notify(&title, &body), // an old notify-send without buttons
+        }
+    });
+}
+
 /// A notification with Allow and Deny buttons. Returns its process id, to withdraw it.
 pub fn ask_notification(title: &str, body: &str, on_answer: impl FnOnce(bool) + Send + 'static) -> Option<i32> {
     let child = Command::new("notify-send")

@@ -19,7 +19,7 @@
   <button class="nav" data-view="scheduled"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></svg>Scheduled</button>
   <button class="nav" id="palette-button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20"/></svg>Commands <kbd>Ctrl K</kbd></button>
   <input id="search" type="search" placeholder="Filter titles">
-  <div class="list-head"><span>Groups</span><button class="icon" id="new-group" title="New group">＋</button></div>
+  <div class="list-head"><span>Groups</span><span class="grow"></span><button class="icon" id="new-auto" title="Group chats by project">⚡</button><button class="icon" id="new-group" title="New group">＋</button></div>
   <div id="sessions"></div>
   <button class="nav" id="update" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>Update Xenon</button>
   <button class="nav" data-view="usage"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg>Usage</button>
@@ -55,6 +55,7 @@
         <div class="bar">
           <button class="icon" id="attach" title="Attach files"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
           <span class="grow"></span>
+          <button class="icon" id="mic" title="Speak your message"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM6 11a6 6 0 0 0 12 0M12 17v4"/></svg></button>
           <button id="send" title="Send (Enter)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
         </div>
       </div>
@@ -125,6 +126,7 @@
 <script src="shell.js"></script>
 <script src="skills.js"></script>
 <script src="extras.js"></script>
+<script src="organise.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -90,7 +90,7 @@ class Chat {
       el.open = true;
       body.replaceChildren(...(block.input.todos || []).map((t) => h('div', {}, `${{ completed: '☑', in_progress: '◐' }[t.status] || '☐'} ${t.content}`)));
     }
-    this.tools.set(block.id, { el, body });
+    this.tools.set(block.id, { el, body, name: block.name, input: block.input });
     this.add(el);
   }
 
@@ -102,9 +102,28 @@ class Chat {
     const parts = typeof block.content === 'string' ? [{ type: 'text', text: block.content }] : block.content || [];
     for (const p of parts) {
       if (p.type === 'text' && p.text) tool.body.append(h('pre', {}, p.text.slice(0, 20000)));
-      else if (p.type === 'image' && p.source) tool.body.append(h('img', { src: `data:${p.source.media_type};base64,${p.source.data}`, alt: 'tool output' }));
+      else if (p.type === 'image' && p.source) {
+        const src = `data:${p.source.media_type};base64,${p.source.data}`;
+        tool.body.append(h('img', { src, alt: 'tool output' }));
+        // Shown outside the folded step too, except screenshots taken while using the computer.
+        if (!tool.name.startsWith('mcp__computer')) tool.el.after(h('img', { class: 'made-image', src, alt: 'tool output' }));
+      }
     }
+    if (!block.is_error && (tool.name === 'Write' || tool.name === 'NotebookEdit')) this.fileCard(tool);
     this.scroll();
+  }
+
+  /** A card for a file that was just written. */
+  fileCard(tool) {
+    const path = tool.input.file_path || tool.input.notebook_path;
+    if (!path || tool.el.classList.contains('subagent')) return;
+    const cwd = this.cwd;
+    const thumb = h('img', { class: 'thumb', hidden: true, alt: '' });
+    const card = h('div', { class: 'file-card' }, thumb,
+      h('div', {}, h('b', {}, path.split('/').pop()), h('small', {}, path)),
+      h('button', { onclick: () => call('project:open', { cwd, file: path }).catch((e) => toast(String(e))) }, 'Open'));
+    tool.el.after(card);
+    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) call('image:read', { cwd, path }).then((url) => { if (url) { thumb.src = url; thumb.hidden = false; } }).catch(() => {});
   }
 
   /** Partial output while a reply is being generated. */

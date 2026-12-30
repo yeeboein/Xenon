@@ -145,7 +145,7 @@ function renderSidebar() {
     else items.push({ id: s.id, title: s.title, cwd: s.cwd, updated: s.updated || Date.now(), state: s });
   }
   items.sort((a, b) => b.updated - a.updated);
-  Sidebar.render(items.filter((i) => `${i.title} ${i.cwd}`.toLowerCase().includes(q)), current);
+  Sidebar.render(items.filter((i) => `${i.title} ${i.cwd} ${Organise.tagsOf(i.id).map((t) => `#${t}`).join(' ')}`.toLowerCase().includes(q)), current);
 }
 
 function rename(item) {
@@ -222,6 +222,7 @@ async function send(text = input.value.trim(), state = current, background = fal
   if (state === current && !background && await Shell.sendCloud(text)) return;
   const fresh = !state;
   if (!state) state = newState(folder);
+  if (fresh || state.title === 'New session') state.fresh = true;
   const paths = files.filter((a) => a.path).map((a) => `@"${a.path}"`);
   const content = files.filter((a) => a.image).map((a) => a.image);
   const full = [text, ...paths].filter(Boolean).join('\n');
@@ -389,7 +390,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
     loadHistory();
     refresh();
     // Queued messages wait for a person if the task failed or was stopped.
-    if (!msg.is_error && msg.subtype === 'success') drain(state);
+    if (!msg.is_error && msg.subtype === 'success') { drain(state); Organise.autoTitle(state); }
   }
 });
 
@@ -634,6 +635,10 @@ document.addEventListener('click', (e) => {
 });
 
 window.xenon.on('app:quick', () => newSession());
+window.xenon.on('app:open-chat', (key) => { const s = open.get(key); if (s) show(s); });
+window.addEventListener('error', (e) => call('log:ui', `${e.message} (${e.filename}:${e.lineno})`));
+$('#new-auto').addEventListener('click', () => Organise.autoGroup());
+$('#mic').addEventListener('click', () => Organise.voice());
 window.xenon.on('app:task', runTask);
 window.xenon.on('app:warning', toast);
 window.xenon.on('app:image', (data) => addImage(data, 'screen-region.png'));
@@ -660,4 +665,5 @@ window.xenon.on('notify:answer', ({ key, requestId, allow }) => {
   newSession();
   await loadHistory();
   await call('app:ready');
+  if (!settings.toured) Organise.tour();
 })();

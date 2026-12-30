@@ -8,6 +8,8 @@ mod linux;
 mod project;
 mod rim;
 mod session;
+mod app_tools;
+mod layer_rim;
 mod skills;
 mod speech;
 mod terminal;
@@ -61,7 +63,7 @@ fn defaults() -> Map<String, Value> {
         "notifyButtons": true, "pauseOnMouse": true, "allowApps": "", "recordReplay": true, "prompts": [], "pinned": [],
         "previewUrl": "http://localhost:3000", "uncategorisedCollapsed": false, "groups": [], "sessionGroup": {}, "limits": null,
         "recent": [], "titles": {}, "tasks": [], "autoBash": false, "blockedCommands": "sudo, rm, mkfs, dd, shutdown, reboot", "displayName": "", "picture": "", "extraModels": [],
-        "stars": []
+        "stars": [], "autoTitle": true, "toured": false, "tags": {}
     }).as_object().cloned().unwrap()
 }
 
@@ -178,12 +180,20 @@ fn in_use(app: &AppHandle, key: &str) {
 
 fn show_rim(app: &AppHandle) {
     let (handle, color) = (app.clone(), state(app).text("accent"));
+    // KDE, Hyprland and Sway can place it natively; elsewhere it goes through X11.
+    let stop = handle.clone();
+    if layer_rim::show(&color, move || interrupt_in_use(&stop)) { return; }
     let _ = app.run_on_main_thread(move || {
         let stop = handle.clone();
         if !rim::show(&color, move || interrupt_in_use(&stop)) {
-            emit(&handle, "app:warning", json!("The screen border needs X11 or XWayland, which this session does not offer."));
+            emit(&handle, "app:warning", json!("This desktop offers no way to draw a border round the screen."));
         }
     });
+}
+
+fn hide_rim(app: &AppHandle) {
+    layer_rim::hide();
+    let _ = app.run_on_main_thread(rim::hide);
 }
 
 fn released(app: &AppHandle, key: &str) {
@@ -195,7 +205,7 @@ fn released(app: &AppHandle, key: &str) {
         set.is_empty()
     };
     if empty {
-        let _ = app.run_on_main_thread(rim::hide);
+        hide_rim(app);
         let _ = app.global_shortcut().unregister(STOP_KEY);
     }
 }
@@ -221,6 +231,7 @@ fn watch_activity(app: AppHandle) {
 fn plugins_dir() -> PathBuf { data_dir().join("plugins") }
 fn skill_cache() -> PathBuf { xdg("XDG_CACHE_HOME", ".cache").join("xenon/skills") }
 fn replay_dir() -> PathBuf { data_dir().join("replay") }
+fn voice_file() -> PathBuf { xdg("XDG_CACHE_HOME", ".cache").join("xenon/voice.wav") }
 fn resume_file(key: &str) -> PathBuf { data_dir().join(format!("resume-{}", file_name(key))) }
 
 /// Replays hold screenshots, so they are only kept for a week.
@@ -317,7 +328,13 @@ fn on_message(app: &AppHandle, key: &str, msg: Value) {
     match kind.as_str() {
         "result" => {
             released(app, key);
-            notify(app, "Xenon", "Your task has finished.");
+            if !focused(app) {
+                let (handle, key) = (app.clone(), key.to_string());
+                linux::notify_open("Xenon", "Your task has finished.", move || {
+                    if let Some(w) = window(&handle) { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); }
+                    emit(&handle, "app:open-chat", json!(key));
+                });
+            }
         }
         "rate_limit_event" => {
             let windows = &msg["rate_limit_info"]["unifiedWindows"];
@@ -371,6 +388,7 @@ fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
     let session = Session::start(options, move |event| match event {
         Event::Message(msg) => on_message(&handle, &id, msg),
         Event::Exit { code, detail } => {
+            if code != 0 { app_tools::log(&data_dir(), "session", &format!("CLI exited with {code}: {detail}")); }
             let st = state(&handle);
             let mut all = st.sessions.lock().unwrap();
             if all.get(&id).is_some_and(|s| std::ptr::eq(Arc::as_ptr(s), mine.lock().unwrap().as_ptr())) {
@@ -658,11 +676,31 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
             let handle = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(5));
-                if state(&handle).in_use.lock().unwrap().is_empty() { let _ = handle.run_on_main_thread(rim::hide); }
+                if state(&handle).in_use.lock().unwrap().is_empty() { hide_rim(&handle); }
             });
             Value::Null
         }
         "update:check" => json!(extras::update_available()),
+
+        "log:read" => json!(app_tools::read_log(&data_dir())),
+        "log:ui" => { app_tools::log(&data_dir(), "window", &plain()); Value::Null }
+        "setup:check" => app_tools::setup_check(&bin()),
+        "title:suggest" => json!(app_tools::title(&bin(), &s("text"), &st.dir(&s("cwd"))?)?),
+        "backup:save" => {
+            let Some(into) = choose(app, gtk::FileChooserAction::SelectFolder, false, None).into_iter().next() else { return Ok(Value::Null) };
+            json!(app_tools::backup(&into, &data_dir(), &history::config_dir())?)
+        }
+        "backup:load" => {
+            let Some(file) = choose(app, gtk::FileChooserAction::Open, false, None).into_iter().next() else { return Ok(Value::Null) };
+            app_tools::restore(&file, &data_dir(), &history::config_dir())?;
+            // Read the restored settings back, so they are not overwritten by the old ones.
+            let saved: Map<String, Value> = fs::read_to_string(data_dir().join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            st.settings.lock().unwrap().extend(saved);
+            json!(true)
+        }
+        "voice:start" => app_tools::voice_start(&data_dir(), &voice_file())?,
+        "voice:stop" => json!(app_tools::voice_stop(&data_dir(), &voice_file())?),
+        "voice:model" => { app_tools::voice_model(&data_dir())?; Value::Null }
 
         "history:list" => {
             let titles = st.get("titles");
@@ -823,7 +861,9 @@ fn open_path(target: &str) {
 #[tauri::command]
 async fn ipc(app: AppHandle, channel: String, arg: Option<Value>) -> Result<Value, String> {
     // Requests block on processes and dialogs, so keep them off the async workers.
-    tauri::async_runtime::spawn_blocking(move || handle(&app, &channel, arg.unwrap_or(Value::Null))).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        handle(&app, &channel, arg.unwrap_or(Value::Null)).inspect_err(|e| app_tools::log(&data_dir(), &channel, e))
+    }).await.map_err(|e| e.to_string())?
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -898,6 +938,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     // The assistant starts this same program to get its computer-use tools.
     if std::env::args().any(|a| a == "--computer-mcp") { return computer::serve(); }
+    // And this program draws the Wayland screen border from a process of its own.
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, color] = args.as_slice() {
+        if flag == "--rim" { return layer_rim::serve(color); }
+    }
+    std::panic::set_hook(Box::new(|info| app_tools::log(&data_dir(), "crash", &info.to_string())));
 
     // On Wayland, run through XWayland so the computer-use border can be placed round
     // the screen. XENON_NATIVE_WAYLAND=1 opts out.
@@ -929,6 +975,7 @@ fn main() {
             st.terms.lock().unwrap().clear();
             for pid in st.offered.lock().unwrap().values() { unsafe { libc::kill(*pid, libc::SIGTERM) }; }
             linux::clear_status();
+            layer_rim::hide();
         }
     });
 }

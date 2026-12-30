@@ -101,23 +101,42 @@ const ChatSearch = (() => {
     if (box) return close();
     const results = h('div', { class: 'results' });
     const field = h('input', { type: 'text', placeholder: 'Search every chat…' });
-    const show = (items, empty) => results.replaceChildren(...(items.length ? items.map((r) => h('button', { onclick: () => { close(); openHistory(r); } },
+    const pick = (label, options) => h('select', { title: label }, options.map(([value, text]) => h('option', { value }, text)));
+    const when = pick('Date', [['', 'Any time'], ['1', 'Last day'], ['7', 'Last week'], ['31', 'Last month'], ['365', 'Last year']]);
+    const where = pick('Project', [['', 'All projects'], ...[...new Set(history.map((i) => i.cwd))].filter(Boolean).slice(0, 80).map((c) => [c, shortPath(c)])]);
+    const tag = pick('Tag', [['', 'Any tag'], ...Organise.allTags().map((t) => [t, `#${t}`])]);
+    const starred = h('button', { class: 'pill', onclick: () => { starred.classList.toggle('on'); run(); } }, '★ Starred');
+    const keep = (r) => (!when.value || r.updated > Date.now() - Number(when.value) * 86400000) && (!where.value || r.cwd === where.value) && (!tag.value || Organise.tagsOf(r.id).includes(tag.value));
+
+    const go = async (r, q) => {
+      close();
+      await openHistory(r);
+      if (q) Extras.find(q);
+    };
+    const show = (items, empty, q) => results.replaceChildren(...(items.length ? items.map((r) => h('button', { onclick: () => go(r, q) },
       h('span', {}, r.title), h('small', {}, r.snippet || shortPath(r.cwd)))) : [h('p', { class: 'dim' }, empty)]));
     const run = async () => {
       const mine = ++turn;
       const q = field.value.trim();
-      if (q.length < 3) return show(history.slice(0, 30), 'No saved chats yet.');
+      if (starred.classList.contains('on')) {
+        const stars = (settings.stars || []).filter((s) => s.text.toLowerCase().includes(q.toLowerCase()));
+        return results.replaceChildren(...(stars.length ? stars.map((s) => h('button', {
+          onclick: () => { const item = history.find((i) => i.id === s.id); if (item) go(item, s.text.split('\n')[0].replace(/[*_`#>]/g, '').slice(0, 30)); else toast('That chat has been removed.'); },
+        }, h('span', {}, s.title), h('small', {}, s.text.slice(0, 160)))) : [h('p', { class: 'dim' }, 'Star a reply and it shows up here.')]));
+      }
+      if (q.length < 3) return show(history.filter(keep).slice(0, 30), 'No saved chats match.', '');
       results.replaceChildren(h('p', { class: 'dim' }, 'Searching…'));
       const found = await call('history:search', q);
-      if (mine === turn && box) show(found, `Nothing mentions “${q}”.`);
+      if (mine === turn && box) show(found.filter(keep), `Nothing mentions “${q}”.`, q);
     };
+    for (const s of [when, where, tag]) s.addEventListener('change', run);
     field.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 250); });
     field.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') close();
       else if (e.key === 'Enter') $('button', results)?.click();
       e.stopPropagation();
     });
-    box = h('div', { class: 'overlay', onclick: (e) => { if (e.target === box) close(); } }, h('div', { class: 'dialog palette' }, field, results));
+    box = h('div', { class: 'overlay', onclick: (e) => { if (e.target === box) close(); } }, h('div', { class: 'dialog palette' }, field, h('div', { class: 'filters' }, when, where, tag, starred), results));
     document.body.append(box);
     run();
     field.focus();

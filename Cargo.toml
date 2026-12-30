@@ -21,6 +21,7 @@ trash = "5"
 base64 = "0.22"
 libc = "0.2"
 gtk = "0.18"
+gtk-layer-shell = { version = "0.8", features = ["v0_5"] }
 webkit2gtk = { version = "2", features = ["v2_40"] }
 cairo-rs = { version = "0.18", features = ["png"] }
 

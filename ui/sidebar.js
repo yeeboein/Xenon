@@ -68,10 +68,6 @@ const Sidebar = (() => {
     field.focus();
   }
 
-  async function updateGroups(groups) {
-    await ctx.save({ groups });
-    ctx.render();
-  }
 
   function itemMenu(anchor, item) {
     const groups = ctx.settings().groups;
@@ -79,6 +75,8 @@ const Sidebar = (() => {
       { label: 'Open in new column', run: () => ctx.openColumn(item) },
       item.id && { label: ctx.settings().pinned.includes(item.id) ? 'Unpin' : 'Pin to top', run: () => ctx.pin(item.id) },
       { label: 'Export as Markdown', run: () => ctx.export(item) },
+      item.id && { label: 'Tags…', run: () => Organise.editTags(anchor, item.id) },
+      item.file && { label: 'Add to current message as context', run: () => Organise.addAsContext(item) },
       item.id && { label: 'Rename', run: () => ctx.rename(item) },
       item.id && { heading: 'Move to group' },
       ...(item.id ? groups.map((g) => ({ label: g.name, run: () => assign(item.id, g.id) })) : []),
@@ -100,6 +98,7 @@ const Sidebar = (() => {
     },
     state?.chat.asks.size ? h('span', { class: 'dot wait', title: 'Waiting for you' }) : state?.running ? h('span', { class: 'dot', title: 'Working' }) : null,
     h('button', { class: 'title', title: `${item.title}\n${item.cwd}`, 'data-id': item.id, onclick: (e) => (e.ctrlKey ? ctx.openColumn(item) : open()) }, item.title),
+    Organise.tagsOf(item.id).slice(0, 2).map((t) => h('span', { class: 'tag-chip' }, t)),
     h('button', { class: 'act', title: 'More', onclick: (e) => { e.stopPropagation(); itemMenu(e.currentTarget, item); } }, '⋯'));
   }
 
@@ -112,11 +111,15 @@ const Sidebar = (() => {
       const g = section.custom;
       const pinned = section.id === 'pinned';
       const head = h('div', { class: 'group' },
-        h('span', {}, pinned ? section.name : `${section.collapsed ? '▸' : '▾'} ${section.name} (${section.items.length})`),
-        g ? h('button', { class: 'act', title: 'Delete group (sessions are kept)', onclick: (e) => { e.stopPropagation(); updateGroups(settings.groups.filter((x) => x.id !== g.id)); } }, '×') : null);
+        h('span', { style: g?.color ? `color:${g.color}` : '' }, pinned ? section.name : `${section.collapsed ? '▸' : '▾'} ${g?.icon ? `${g.icon} ` : ''}${section.name} (${section.items.length})`),
+        g ? h('button', { class: 'act', title: 'Colour, icon, order', onclick: (e) => { e.stopPropagation(); Organise.groupMenu(e.currentTarget, g); } }, '⋯') : null);
+      if (g) Organise.draggableGroup(head, g);
       if (!pinned) {
         head.addEventListener('click', async () => {
-          if (g) return updateGroups(settings.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)));
+          if (g) {
+            await ctx.save({ groups: settings.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)) });
+            return ctx.render();
+          }
           await ctx.save({ uncategorisedCollapsed: !section.collapsed });
           ctx.render();
         });

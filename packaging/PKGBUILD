@@ -6,9 +6,13 @@ pkgdesc="Desktop GUI for the claude command line"
 arch=('x86_64' 'aarch64')
 url="https://github.com/yeeboein/Xenon"
 license=('custom')
-depends=('webkit2gtk-4.1' 'gtk3' 'git' 'xdg-utils' 'libayatana-appindicator')
+depends=('webkit2gtk-4.1' 'gtk3' 'git' 'xdg-utils' 'libayatana-appindicator' 'gtk-layer-shell')
 makedepends=('cargo')
 optdepends=('xdotool: computer use on X11'
+            'espeak-ng: read replies aloud'
+            'whisper.cpp: voice input (AUR)'
+            'bubblewrap: sandboxed commands'
+            'socat: sandboxed commands'
             'maim: screenshots on X11'
             'grim: screenshots on wlroots Wayland'
             'slurp: grab a screen region on Wayland'
