@@ -39,6 +39,7 @@ it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
   switch branch, model and effort under the message box
 - **Send now** hands a queued message to a task that is still running
 - Plugin store, and plugins you ask it to make for you
+- Shows pictures in replies; pick from the current models or type any model name
 - Your own session groups, and an update button when a new version is out
 - Permission prompts, questions and plan approval as buttons
 - Permission modes, model and effort pickers, slash commands, stop

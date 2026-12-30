@@ -57,7 +57,7 @@ fn defaults() -> Map<String, Value> {
         "computerUse": false, "closeToTray": true, "showCli": false, "accent": "#5b93ff", "warnAt": 80, "holdTasks": true,
         "notifyButtons": true, "pauseOnMouse": true, "allowApps": "", "recordReplay": true, "prompts": [], "pinned": [],
         "previewUrl": "http://localhost:3000", "uncategorisedCollapsed": false, "groups": [], "sessionGroup": {}, "limits": null,
-        "recent": [], "titles": {}, "tasks": [], "displayName": "", "picture": ""
+        "recent": [], "titles": {}, "tasks": [], "displayName": "", "picture": "", "extraModels": []
     }).as_object().cloned().unwrap()
 }
 
@@ -684,6 +684,8 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
             if fs::metadata(&full).map_err(io)?.len() > 800_000 { return Ok(json!({ "text": "(file too large to preview)" })); }
             json!({ "text": String::from_utf8_lossy(&fs::read(full).map_err(io)?) })
         }
+        // Pictures named in a reply. Only real image files are ever returned.
+        "image:read" => json!(extras::image_url(&extras::image_path(&st.dir(&s("cwd"))?, &s("path")))),
         "project:open" => {
             let full = st.inside(&s("cwd"), if s("file").is_empty() { "." } else { a["file"].as_str().unwrap_or(".") })?;
             open_path(&full.to_string_lossy());

@@ -32,6 +32,34 @@ function markdown(el, text) {
   el.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button'], FORBID_ATTR: ['style', 'id', 'class'], ADD_ATTR: (name, tag) => tag === 'code' && name === 'class' });
 }
 
+const imageCache = new Map();
+
+/** Show pictures a reply names. Local files are read by the app; web ones are never fetched. */
+function localImages(el, cwd) {
+  for (const img of $$('img', el)) {
+    const src = img.getAttribute('src') || '';
+    if (src.startsWith('data:')) continue;
+    img.removeAttribute('src');
+    if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith('file:')) {
+      img.replaceWith(h('a', { href: src }, img.alt || src));
+      continue;
+    }
+    let path = src;
+    try { path = decodeURI(src); } catch { /* a literal % in the name */ }
+    const key = `${cwd}\n${path}`;
+    // Replies are redrawn while they stream, so remember a read for a few seconds.
+    if (!imageCache.has(key)) {
+      imageCache.set(key, call('image:read', { cwd, path }).catch(() => null));
+      setTimeout(() => imageCache.delete(key), 5000);
+    }
+    img.classList.add('shown');
+    imageCache.get(key).then((url) => {
+      if (url) img.src = url;
+      else img.replaceWith(h('span', { class: 'note error' }, `Could not show ${path}`));
+    });
+  }
+}
+
 function decorateCode(el) {
   for (const code of $$('pre code', el)) {
     hljs.highlightElement(code);

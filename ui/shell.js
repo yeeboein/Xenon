@@ -120,16 +120,56 @@ const Shell = (() => {
   }
 
   async function loadModels() {
-    const models = await call('models:list').catch(() => null);
-    if (!models?.length) return;
+    const models = await call('models:list').catch(() => null) || [];
     const def = models.find((m) => m.value === 'default');
     const named = models.find((m) => m.value !== 'default' && m.resolvedModel === def?.resolvedModel);
     const options = [{ value: '', label: named?.displayName || 'Default model' },
       ...models.filter((m) => m.value !== 'default' && m !== named).map((m) => ({ value: m.value, label: m.displayName }))];
     if (named) options.splice(1, 0, { value: named.value, label: `${named.displayName} (always)` });
-    if (settings.model && !options.some((o) => o.value === settings.model)) options.push({ value: settings.model, label: settings.model });
+    for (const id of [...settings.extraModels, settings.model]) {
+      if (id && !options.some((o) => o.value === id)) options.push({ value: id, label: id });
+    }
+    options.push({ value: OTHER, label: 'Another model…' });
     $('#model').replaceChildren(...options.map((o) => h('option', { value: o.value }, o.label)));
     $('#model').value = settings.model;
+  }
+
+  // Any model can be asked for by name; Anthropic decides which ones still run.
+  const OTHER = '__other';
+  const OLD = { '3 opus': 'claude-3-opus-20240229', '3 sonnet': 'claude-3-sonnet-20240229', '3 haiku': 'claude-3-haiku-20240307',
+    '3.5 sonnet': 'claude-3-5-sonnet-20241022', '3.5 haiku': 'claude-3-5-haiku-20241022', '3.7 sonnet': 'claude-3-7-sonnet-20250219' };
+
+  /** Turn "opus 3", "opus5.5" or "Sonnet 5" into the model's id. */
+  function modelId(text) {
+    const t = text.trim().toLowerCase();
+    if (t.startsWith('claude-')) return t;
+    const family = /opus|sonnet|haiku|fable/.exec(t)?.[0];
+    const version = /(\d+)(?:[.\- ](\d+))?/.exec(t);
+    if (!family) return t;
+    if (!version) return family;
+    const [, major, minor] = version;
+    if (Number(major) < 4) return OLD[`${major}${Number(minor) ? `.${minor}` : ''} ${family}`] || `claude-${major}${minor ? `-${minor}` : ''}-${family}`;
+    return `claude-${family}-${major}${minor === undefined || (minor === '0' && major !== '4') ? '' : `-${minor}`}`;
+  }
+
+  function otherModel() {
+    $('#model').value = settings.model;
+    ask('Any model, for example: opus 3, opus 5.5, sonnet 5', 'Use model', async (value) => {
+      const id = modelId(value);
+      if (!/^[a-z0-9._\-[\]]+$/.test(id) || id.startsWith('-')) throw new Error('That is not a model name.');
+      await saveSettings({ extraModels: [id, ...settings.extraModels.filter((m) => m !== id)].slice(0, 8) });
+      await loadModels();
+      $('#model').value = id;
+      $('#model').dispatchEvent(new Event('change'));
+    });
+  }
+
+  /** Say so when a reply comes from a different model than the one picked. */
+  function checkModel(state, served) {
+    const picked = $('#model').value;
+    if (!served || served.startsWith('<') || !picked.startsWith('claude-') || served.startsWith(picked) || state.toldModel === picked) return;
+    state.toldModel = picked;
+    state.chat.note(`You picked ${picked}, but this reply came from ${served}. Anthropic may have retired the older one.`);
   }
 
   // ---------- account ----------
@@ -253,5 +293,5 @@ const Shell = (() => {
     setInterval(checkUpdate, 6 * 3600e3);
   }
 
-  return { init, update, sendCloud, showLogin, logout, loadAccount, face, get account() { return me; }, loginData: (d) => gate?.data(d), refreshBranch: () => { branchFor = null; } };
+  return { OTHER, modelId, otherModel, checkModel, init, update, sendCloud, showLogin, logout, loadAccount, face, get account() { return me; }, loginData: (d) => gate?.data(d), refreshBranch: () => { branchFor = null; } };
 })();

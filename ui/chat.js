@@ -49,9 +49,12 @@ class Chat {
       meta.tree ? h('button', { title: 'Put the files back as they were before this message', onclick: () => undoTo(meta) }, 'Undo changes') : null));
   }
 
+  get cwd() { return open.get(this.key)?.cwd || ''; }
+
   text(text) {
     const el = h('div', { class: 'msg md' });
     markdown(el, text);
+    localImages(el, this.cwd);
     decorateCode(el);
     return el;
   }
@@ -116,7 +119,7 @@ class Chat {
       requestAnimationFrame(() => {
         live.pending = false;
         if (live.thinking) live.el.lastChild.textContent = live.text;
-        else markdown(live.el, live.text);
+        else { markdown(live.el, live.text); localImages(live.el, this.cwd); }
         this.scroll();
       });
     }

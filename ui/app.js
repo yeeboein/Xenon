@@ -343,6 +343,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
   const state = open.get(key);
   if (!state) return;
   const chat = state.chat;
+  if (msg.type === 'assistant' && !msg.parent_tool_use_id) Shell.checkModel(state, msg.message.model);
   if (!state.running && msg.type === 'stream_event') { state.running = true; refresh(); }
   Cli.message(state, msg);
   Live.message(state, msg);
@@ -369,7 +370,9 @@ window.xenon.on('session:message', ({ key, msg }) => {
     Shell.refreshBranch();
     chat.live = null;
     chat.clearAsks();
-    if (msg.is_error) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
+    const said = chat.entries.at(-1)?.message.content;
+    const repeated = Array.isArray(said) && said.some((b) => b.type === 'text' && b.text === msg.result);
+    if (msg.is_error && !repeated) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
     state.window = Math.max(state.window, ...Object.values(msg.modelUsage || {}).map((m) => m.contextWindow || 0));
     loadHistory();
     refresh();
@@ -547,6 +550,7 @@ $('#mode').addEventListener('change', async () => {
   if (mode !== 'bypassPermissions') await saveSettings({ mode });
 });
 $('#model').addEventListener('change', async () => {
+  if ($('#model').value === Shell.OTHER) return Shell.otherModel();
   await saveSettings({ model: $('#model').value });
   if (current?.alive) await call('session:control', { key: current.key, request: { subtype: 'set_model', model: $('#model').value || 'default' } });
 });
@@ -593,6 +597,14 @@ document.addEventListener('keydown', (e) => {
     $('#mode').value = modes[(modes.indexOf($('#mode').value) + 1) % modes.length];
     $('#mode').dispatchEvent(new Event('change'));
   }
+});
+
+// Click a picture to see it full size.
+document.addEventListener('click', (e) => {
+  const img = e.target.closest('.transcript img, #lightbox');
+  if (!img) return;
+  if (img.id === 'lightbox') img.remove();
+  else if (img.src) document.body.append(h('div', { id: 'lightbox' }, h('img', { src: img.src, alt: img.alt })));
 });
 
 document.addEventListener('click', (e) => {

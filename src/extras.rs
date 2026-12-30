@@ -21,8 +21,11 @@ pub fn ensure_marketplace(plugins: &Path) {
 }
 
 pub fn image_url(file: &Path) -> Option<String> {
-    let bytes = fs::metadata(file).ok().filter(|m| m.len() < 3_000_000).and_then(|_| fs::read(file).ok())?;
+    let bytes = fs::metadata(file).ok().filter(|m| m.is_file() && m.len() < 12_000_000).and_then(|_| fs::read(file).ok())?;
+    let svg = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
     let kind = match bytes.get(..4)? {
+        // Scripts and outside links in an SVG do nothing when it is shown as a picture.
+        _ if svg && String::from_utf8_lossy(&bytes[..bytes.len().min(2000)]).contains("<svg") => "svg+xml",
         [0x89, b'P', b'N', b'G'] => "png",
         [0xff, 0xd8, ..] => "jpeg",
         [b'G', b'I', b'F', _] => "gif",
@@ -30,6 +33,15 @@ pub fn image_url(file: &Path) -> Option<String> {
         _ => return None,
     };
     Some(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)))
+}
+
+/// Where a path written in a reply points: absolute, under home, or in the session's folder.
+pub fn image_path(cwd: &Path, path: &str) -> PathBuf {
+    let path = path.strip_prefix("file://").unwrap_or(path);
+    match path.strip_prefix("~/") {
+        Some(rest) => crate::home().join(rest),
+        None => cwd.join(path),
+    }
 }
 
 /// The picture set for this Linux account, else the GitHub one if `gh` is signed in.
@@ -158,6 +170,19 @@ mod tests {
         for bad in ["--upload-pack=x/y", "ext::sh -c id", "../x", "a b/c", "file:///etc"] { assert!(clone_url(bad).is_err(), "{bad}"); }
         assert_eq!(safe_name("../My app!").unwrap(), "My-app");
         assert!(safe_name("..").is_err());
+    }
+
+    #[test]
+    fn images_are_recognised_by_content() {
+        let dir = std::env::temp_dir().join(format!("xenon-image-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.png"), [0x89, b'P', b'N', b'G', 1]).unwrap();
+        fs::write(dir.join("b.svg"), "<svg xmlns='x'/>").unwrap();
+        fs::write(dir.join("secret.png"), "password").unwrap();
+        assert!(image_url(&image_path(&dir, "a.png")).unwrap().starts_with("data:image/png"));
+        assert!(image_url(&image_path(&dir, "b.svg")).unwrap().starts_with("data:image/svg+xml"));
+        assert!(image_url(&image_path(&dir, "secret.png")).is_none());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
