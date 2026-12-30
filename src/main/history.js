@@ -78,7 +78,7 @@ async function loadTranscript(file) {
   await eachEntry(checkTranscript(file), (e) => {
     if ((e.type !== 'user' && e.type !== 'assistant') || e.isMeta || e.isSidechain || !e.message) return;
     if (e.type === 'user' && isInjected(textOf(e.message.content))) return;
-    messages.push({ type: e.type, message: e.message });
+    messages.push({ type: e.type, message: e.message, uuid: e.uuid });
   });
   return messages;
 }
@@ -115,4 +115,23 @@ async function usageStats(days) {
   return [...byDay.values()].sort((a, b) => a.day - b.day);
 }
 
-module.exports = { usageStats, listSessions, loadTranscript, checkTranscript, configDir, textOf };
+/** Sessions whose messages contain the text, newest first, with a snippet. */
+async function searchSessions(query, limit = 30) {
+  const q = String(query).toLowerCase().trim();
+  if (q.length < 3) return [];
+  const out = [];
+  for (const s of await listSessions(300)) {
+    await eachEntry(s.file, (e) => {
+      if ((e.type !== 'user' && e.type !== 'assistant') || e.isMeta || !e.message) return true;
+      const text = textOf(e.message.content);
+      const at = text.toLowerCase().indexOf(q);
+      if (at < 0 || isInjected(text)) return true;
+      out.push({ ...s, snippet: text.slice(Math.max(0, at - 40), at + q.length + 60).replace(/\s+/g, ' ') });
+      return false;
+    }).catch(() => {});
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+module.exports = { searchSessions, usageStats, listSessions, loadTranscript, checkTranscript, configDir, textOf };

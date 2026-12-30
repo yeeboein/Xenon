@@ -17,6 +17,84 @@ const sh = (cmd, args) => new Promise((resolve, reject) => {
 });
 
 let scale = 1; // screen pixels per screenshot pixel
+
+// ---------- safety: allowed apps and pausing when the user takes over ----------
+const allowList = () => String(process.env.XENON_ALLOW_APPS || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+let expected = null; // where we last left the pointer
+let pausedAt = 0;
+
+/** Why an action on a window of this class is refused, or '' if it may go ahead. */
+function refusal(windowClass, allowed) {
+  const name = String(windowClass || '').toLowerCase();
+  // Never let the assistant press its own permission buttons.
+  if (name === 'xenon') return 'Controlling the Xenon window is not allowed.';
+  if (!allowed.length) return '';
+  if (!name) return 'Cannot tell which app this is, and an allowed-apps list is set.';
+  return allowed.some((a) => name.includes(a)) ? '' : `"${windowClass}" is not in the allowed apps list.`;
+}
+
+async function pointer() {
+  try {
+    if (!wayland()) {
+      const out = await sh('xdotool', ['getmouselocation', '--shell']);
+      return { x: Number(out.match(/X=(\d+)/)[1]), y: Number(out.match(/Y=(\d+)/)[1]), window: out.match(/WINDOW=(\d+)/)[1] };
+    }
+    if (has('hyprctl')) return JSON.parse(await sh('hyprctl', ['cursorpos', '-j']));
+  } catch { /* not available on this desktop */ }
+  return null;
+}
+
+/** Class of the window under the pointer, or of the focused one. */
+async function targetClass(underPointer) {
+  try {
+    if (!wayland()) {
+      const id = underPointer ? (await pointer()).window : (await sh('xdotool', ['getactivewindow'])).trim();
+      return (await sh('xdotool', ['getwindowclassname', id])).trim();
+    }
+    if (has('hyprctl')) {
+      if (!underPointer) return JSON.parse(await sh('hyprctl', ['activewindow', '-j'])).class || '';
+      const at = await pointer();
+      const inside = JSON.parse(await sh('hyprctl', ['clients', '-j'])).filter((c) => !c.hidden && c.mapped
+        && at.x >= c.at[0] && at.y >= c.at[1] && at.x < c.at[0] + c.size[0] && at.y < c.at[1] + c.size[1]);
+      inside.sort((a, b) => a.focusHistoryID - b.focusHistoryID);
+      return inside[0]?.class || '';
+    }
+  } catch { /* unknown */ }
+  return '';
+}
+
+async function guardTarget(underPointer) {
+  const why = refusal(await targetClass(underPointer), allowList());
+  if (why) throw new Error(why);
+}
+
+const resumedSince = (time) => {
+  try { return fs.statSync(`${process.env.XENON_RESUME}`).mtimeMs > time; } catch { return false; }
+};
+
+async function guardUser() {
+  if (process.env.XENON_PAUSE_ON_MOUSE !== '1') return;
+  if (pausedAt && resumedSince(pausedAt)) { pausedAt = 0; expected = null; }
+  const at = expected && await pointer();
+  if (at && Math.hypot(at.x - expected.x, at.y - expected.y) > 12) pausedAt = Date.now();
+  if (pausedAt) throw new Error('The user moved the mouse, so computer use is paused. Stop and ask the user before doing anything else.');
+}
+
+// ---------- replay log ----------
+let shots = 0;
+let lastShot = '';
+function record(action, args, image) {
+  const dir = process.env.XENON_REPLAY;
+  if (!dir) return;
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (image) {
+      lastShot = `${Date.now()}-${++shots}.png`;
+      fs.writeFileSync(path.join(dir, lastShot), Buffer.from(image, 'base64'), { mode: 0o600 });
+    }
+    fs.appendFileSync(path.join(dir, 'log.jsonl'), `${JSON.stringify({ t: Date.now(), action, args, shot: lastShot })}\n`, { mode: 0o600 });
+  } catch { /* the log is optional */ }
+}
 const MAX_WIDTH = 1568;
 
 async function screenshot() {
@@ -95,10 +173,19 @@ async function call(name, a = {}) {
   if (process.env.XENON_ACTIVITY) {
     try { fs.writeFileSync(process.env.XENON_ACTIVITY, String(Date.now())); } catch { /* cosmetic only */ }
   }
-  if (name === 'screenshot') return [{ type: 'image', data: await screenshot(), mimeType: 'image/png' }];
+  if (name === 'screenshot') {
+    const data = await screenshot();
+    record(name, {}, data);
+    return [{ type: 'image', data, mimeType: 'image/png' }];
+  }
+  if (!TOOLS.some((t) => t.name === name)) throw new Error(`unknown tool: ${name}`);
+  await guardUser();
+  if (name === 'type' || name === 'key') await guardTarget(false);
+  record(name, a);
   if (name === 'move') await moveTo(a.x, a.y);
   else if (name === 'click') {
     await moveTo(a.x, a.y);
+    await guardTarget(true);
     const count = Math.min(Math.max(Number(a.count) || 1, 1), 3);
     const button = ['left', 'middle', 'right'].indexOf(a.button || 'left');
     if (button < 0) throw new Error('unknown button');
@@ -108,6 +195,7 @@ async function call(name, a = {}) {
     }
   } else if (name === 'scroll') {
     await moveTo(a.x, a.y);
+    await guardTarget(true);
     const n = Math.max(-50, Math.min(50, Math.round(Number(a.amount) || 0)));
     if (wayland()) await sh('ydotool', ['mousemove', '--wheel', '-x', '0', '-y', String(-n)]);
     else if (n) await sh('xdotool', ['click', '--repeat', String(Math.abs(n)), n > 0 ? '5' : '4']);
@@ -116,7 +204,7 @@ async function call(name, a = {}) {
     else if (has('wtype')) await sh('wtype', ['--', String(a.text)]);
     else await sh('ydotool', ['type', '--', String(a.text)]);
   } else if (name === 'key') await pressKeys(a.keys);
-  else throw new Error(`unknown tool: ${name}`);
+  expected = await pointer();
   return [{ type: 'text', text: 'done' }];
 }
 
@@ -148,4 +236,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { handle, CODES };
+module.exports = { handle, refusal, CODES };

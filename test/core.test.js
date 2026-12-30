@@ -58,3 +58,49 @@ test('computer use server lists tools and reports errors', async () => {
   const bad = await computer.handle({ id: 2, method: 'tools/call', params: { name: 'nope' } });
   assert.ok(bad.result.isError);
 });
+
+test('undo restores edits, deletions and new files without touching the index', async () => {
+  const { execFileSync } = require('child_process');
+  const project = require('../src/main/project');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'xenon-repo-'));
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: repo }).toString();
+  const put = (f, text) => fs.writeFileSync(path.join(repo, f), text);
+  git('init', '-q');
+  put('a', '1'); put('b', '2');
+  git('add', '-A'); git('commit', '-qm', 'i');
+  put('a', 'mine'); put('untracked', 'keep');
+  const before = await project.snapshot(repo);
+  put('a', 'changed'); fs.rmSync(path.join(repo, 'b')); put('new file', 'x'); put('untracked', 'clobbered');
+  const done = await project.restore(repo, before.tree);
+  const read = (f) => fs.readFileSync(path.join(repo, f), 'utf8');
+  assert.deepStrictEqual([read('a'), read('b'), read('untracked')], ['mine', '2', 'keep']);
+  assert.ok(!fs.existsSync(path.join(repo, 'new file')));
+  assert.strictEqual(git('diff', '--cached'), '');
+  await project.restore(repo, done.before);
+  assert.strictEqual(read('new file'), 'x');
+});
+
+test('commit messages lose attribution lines', () => {
+  const { cleanMessage } = require('../src/main/project');
+  assert.strictEqual(cleanMessage('Fix bug\n\nCo-Authored-By: X <x@y>\n🤖 Generated with Y'), 'Fix bug');
+});
+
+test('computer use refuses unlisted apps and its own window', () => {
+  assert.strictEqual(computer.refusal('firefox', []), '');
+  assert.strictEqual(computer.refusal('org.mozilla.firefox', ['firefox']), '');
+  assert.ok(computer.refusal('kitty', ['firefox']));
+  assert.ok(computer.refusal('', ['firefox']));
+  assert.ok(computer.refusal('Xenon', []));
+});
+
+test('command line actions and the status line', () => {
+  const linux = require('../src/main/linux');
+  assert.deepStrictEqual(linux.parseActions(['xenon', '--ask=hi there']), { type: 'ask', text: 'hi there' });
+  assert.strictEqual(linux.parseActions(['xenon']), null);
+  assert.strictEqual(JSON.parse(linux.statusJson({ waiting: 1, limit: 81.4 })).class, 'waiting');
+});
+
+test('search finds words inside past chats', async () => {
+  const [hit] = await history.searchSessions('the bug');
+  assert.strictEqual(hit.id, 'abc');
+});

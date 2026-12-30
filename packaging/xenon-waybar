@@ -1,0 +1,8 @@
+#!/bin/sh
+# Waybar custom module: prints Xenon's status, or nothing when it is closed.
+dir="${XDG_RUNTIME_DIR:-/tmp/xenon-$(id -u)}/xenon"
+if [ -f "$dir/pid" ] && kill -0 "$(cat "$dir/pid")" 2>/dev/null; then
+  cat "$dir/status.json"
+else
+  echo '{"text":""}'
+fi

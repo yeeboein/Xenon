@@ -13,7 +13,11 @@ optdepends=('xdotool: computer use on X11'
             'grim: screenshots on wlroots Wayland'
             'ydotool: computer use on Wayland'
             'wtype: typing on wlroots Wayland'
-            'imagemagick: smaller screenshots')
+            'imagemagick: smaller screenshots'
+            'slurp: grab a screen region on Wayland'
+            'libnotify: allow or deny from notifications'
+            'github-cli: create pull requests'
+            'fuzzel: ask from the launcher')
 provides=('xenon')
 conflicts=('xenon')
 source=('xenon::git+https://github.com/yeeboein/Xenon.git')
@@ -34,6 +38,8 @@ package() {
   install -d "$pkgdir/usr/lib/xenon"
   cp -r package.json src assets node_modules "$pkgdir/usr/lib/xenon/"
   install -Dm755 packaging/xenon "$pkgdir/usr/bin/xenon"
+  install -Dm755 packaging/xenon-ask "$pkgdir/usr/bin/xenon-ask"
+  install -Dm755 packaging/xenon-waybar "$pkgdir/usr/bin/xenon-waybar"
   install -Dm644 packaging/xenon.desktop "$pkgdir/usr/share/applications/xenon.desktop"
   install -Dm644 assets/xenon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/xenon.svg"
   install -Dm644 assets/xenon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/xenon.png"

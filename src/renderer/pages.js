@@ -139,9 +139,27 @@ const Pages = (() => {
       row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
       row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
       row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
+      row('Accent color', 'Blue is the default.', h('div', { class: 'swatches' }, ['#5b93ff', '#8b7cf6', '#2fb8ac', '#46b96b', '#e56aa8', '#e2a03f'].map((c) =>
+        h('button', { class: s.accent === c ? 'swatch on' : 'swatch', style: `background:${c}`, title: c, onclick: async () => { await ctx.save({ accent: c }); render('settings'); } })))),
+      row('Usage warning at', 'Notify when this share of a plan limit is used.', h('select', { onchange: (e) => ctx.save({ warnAt: Number(e.target.value) }) },
+        [50, 70, 80, 90, 95].map((n) => h('option', { value: n, selected: n === s.warnAt }, `${n}%`)))),
+      row('Hold scheduled tasks near the limit', 'They run after the limit resets.', toggle('holdTasks')),
+      row('Allow or deny from notifications', 'Buttons on permission notifications, for short commands only. Needs notify-send.', toggle('notifyButtons')),
+      row('Pause computer use when I move the mouse', 'Works on X11 and Hyprland.', toggle('pauseOnMouse')),
+      row('Apps computer use may control', 'Comma separated window classes, such as firefox, kitty. Empty means any app. Works on X11 and Hyprland. It limits clicks and typing, not commands run in a shell.',
+        h('input', { type: 'text', value: s.allowApps, placeholder: 'any', onchange: (e) => ctx.save({ allowApps: e.target.value }) })),
+      row('Record computer use for replay', 'Screenshots and typed text are kept on this computer for a week.', toggle('recordReplay')),
       row('CLI command', 'Name or full path of the command line tool.', bin),
       row('Account', 'Sign in from the terminal panel.', button('Sign in', () => ctx.terminal('login'))),
       row('Full terminal interface', 'For any command the graphical view does not cover.', button('Open', () => ctx.terminal('cli'))),
+      h('h3', {}, 'Saved prompts'),
+      ...(s.prompts.length ? s.prompts.map((p) => card(p.name, p.text.slice(0, 160), button('Delete', async () => { await ctx.save({ prompts: s.prompts.filter((x) => x.id !== p.id) }); render('settings'); }, 'danger')))
+        : [h('p', { class: 'dim' }, 'Type a message, press Ctrl+K and choose “Save message box as a prompt”.')]),
+      h('h3', {}, 'Bars and shortcuts'),
+      h('p', { class: 'dim' }, 'For Wayland compositors, bind these commands to keys:'),
+      h('pre', {}, 'xenon --quick    # new session\nxenon --region   # attach part of the screen\nxenon-ask        # ask from fuzzel or rofi'),
+      h('p', { class: 'dim' }, 'Waybar module:'),
+      h('pre', {}, '"custom/xenon": {\n  "exec": "xenon-waybar",\n  "return-type": "json",\n  "interval": 2,\n  "on-click": "xenon"\n}'),
       h('p', { class: 'dim' }, `Xenon ${s.version} · Ctrl+Alt+Space opens a new session from anywhere (X11 and supporting Wayland desktops).`),
     );
   }

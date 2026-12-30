@@ -2,19 +2,20 @@
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://localhost:* http://127.0.0.1:*; font-src 'self'">
 <title>Xenon</title>
 <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <aside id="sidebar">
-  <div class="brand"><img src="mascot.svg" alt=""><span>Xenon</span></div>
+  <div class="brand"><img class="mood" src="mascot.svg" alt=""><span>Xenon</span></div>
   <button class="nav" id="new-session"><span class="plus"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>New session <kbd>Ctrl N</kbd></button>
   <button class="nav" data-view="chat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/></svg>Code</button>
   <button class="nav" data-view="customize"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 5h6v6h-6zM5 13h6v6H5zM16 13v6M13 16h6"/></svg>Customize</button>
   <button class="nav" data-view="cloud"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.5A3.3 3.3 0 0 0 7 18z"/></svg>Cloud</button>
   <button class="nav" data-view="scheduled"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></svg>Scheduled</button>
+  <button class="nav" id="palette-button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20"/></svg>Commands <kbd>Ctrl K</kbd></button>
   <input id="search" type="search" placeholder="Search sessions">
   <div class="list-head">
     <select id="group-by" title="Group sessions by">
@@ -38,16 +39,18 @@
     <button class="tab" data-panel="cli" title="Live command line view" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 9l3 3-3 3M13 15h4"/></svg><span>CLI</span></button>
     <button class="tab" data-panel="changes" title="Changes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v9M7.5 8.5h9M7.5 19h9"/></svg><span>Changes</span></button>
     <button class="tab" data-panel="files" title="Files"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg><span>Files</span></button>
+    <button class="tab" data-panel="preview" title="Preview your local app"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 9h18"/></svg><span>Preview</span></button>
+    <button class="tab" data-panel="replay" title="Computer use replay"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg><span>Replay</span></button>
     <button class="tab" data-panel="terminal" title="Terminal (Ctrl+`)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l5 5-5 5M12 18h7"/></svg><span>Terminal</span></button>
   </header>
 
   <section id="view-chat" class="view">
     <div id="welcome">
-      <img src="mascot.svg" alt="Xen, the Xenon mascot" class="mascot"><h1>What shall we build?</h1>
+      <img src="mascot.svg" alt="Xen, the Xenon mascot" class="mascot mood"><h1>What shall we build?</h1>
     </div>
     <div id="transcripts"></div>
     <div id="composer-wrap">
-      <div id="working" hidden><img src="mascot.svg" alt=""><span id="working-text">Working…</span><span class="hint">Esc to stop</span></div>
+      <div id="working" hidden><img class="mood" src="mascot.svg" alt=""><span id="working-text">Working…</span><span class="hint">Esc to stop</span></div>
       <div class="context">
         <button class="pill" id="folder"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span id="folder-name">Home folder</span></button>
         <label class="pill"><input type="checkbox" id="worktree"> Worktree</label>
@@ -98,6 +101,7 @@
   <div id="panel-body"></div>
   <div id="term" hidden></div>
   <div id="cli" hidden></div>
+  <div id="preview" hidden></div>
 </aside>
 
 <div id="toast" hidden></div>
@@ -113,6 +117,7 @@
 <script src="cli.js"></script>
 <script src="usage.js"></script>
 <script src="pages.js"></script>
+<script src="features.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

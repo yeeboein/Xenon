@@ -39,6 +39,14 @@ npm install && npm start
 - Session groups (by date, project, status or your own) and side-by-side columns
 - Usage page: plan limits, context window, estimated cost and token history
 - Optional live command line view while a task runs
+- Command palette (`Ctrl+K`) with search inside past chats and saved prompts
+- Queue follow-ups while a task runs; edit and retry any message as a new branch
+- Undo the file changes of a task (git folders), comment on diff lines, commit, push and open pull requests
+- `@` file picker, pinned sessions, Markdown export, two models side by side
+- Live preview of `localhost` pages with screenshot to chat
+- Allow or deny from notifications, usage warnings, held scheduled tasks
+- Computer use: allowed-apps list, pause on mouse movement, replay
+- Waybar module, screen region to prompt, ask from fuzzel or rofi, accent colors
 - Scheduled tasks, tray icon, notifications, `Ctrl+Alt+Space` quick entry
 - Dark and light themes
 
@@ -59,10 +67,32 @@ so the border can be placed; without XWayland you get a notification instead.
 downscale large screenshots. Whoever controls your mouse and keyboard can do
 anything you can, so leave this off unless you are watching.
 
+## Linux extras
+
+Global hotkeys do not reach apps on most Wayland compositors, so bind these
+commands yourself:
+
+```bash
+xenon --quick
+```
+
+```bash
+xenon --region
+```
+
+```bash
+xenon-ask
+```
+
+For Waybar:
+
+```json
+"custom/xenon": { "exec": "xenon-waybar", "return-type": "json", "interval": 2, "on-click": "xenon" }
+```
+
 ## Not included
 
-Chat history from the web app, live previews of generated pages, and voice
-input are not part of Xenon. Cloud sessions appear in the terminal panel rather
+Chat history from the web app and voice input are not part of Xenon. Cloud sessions appear in the terminal panel rather
 than the chat view.
 
 ## Development

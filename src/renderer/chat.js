@@ -11,6 +11,8 @@ class Chat {
     this.tools = new Map();
     this.asks = new Map();
     this.live = null;
+    this.entries = [];
+    this.lastAssistant = '';
     this.stick = true;
     this.el.addEventListener('scroll', () => { this.stick = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 60; });
     $('#transcripts').append(this.column);
@@ -30,14 +32,21 @@ class Chat {
     this.add(h('div', { class: error ? 'note error' : 'note' }, text));
   }
 
-  user(content) {
+  user(content, undo = {}) {
     const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
     const box = h('div', { class: 'msg user' });
     for (const b of blocks) {
       if (b.type === 'text') box.append(b.text);
       else if (b.type === 'image' && b.source?.data) box.append(h('img', { src: `data:${b.source.media_type};base64,${b.source.data}`, alt: 'attachment' }));
     }
-    if (box.childNodes.length) { this.stick = true; this.add(box); }
+    if (!box.childNodes.length) return;
+    const meta = { anchor: this.lastAssistant, index: this.entries.length, text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n'), ...undo };
+    this.entries.push({ type: 'user', message: { content: blocks } });
+    this.stick = true;
+    this.add(box);
+    this.add(h('div', { class: 'msg-actions' },
+      h('button', { title: 'Branch the conversation from here', onclick: () => editMessage(this, meta) }, 'Edit and retry'),
+      meta.tree ? h('button', { title: 'Put the files back as they were before this message', onclick: () => undoTo(meta) }, 'Undo changes') : null));
   }
 
   text(text) {
@@ -113,7 +122,11 @@ class Chat {
     }
   }
 
-  assistant(message, parent) {
+  assistant(message, parent, uuid) {
+    if (!parent) {
+      if (uuid) this.lastAssistant = uuid;
+      this.entries.push({ type: 'assistant', message, uuid });
+    }
     for (const block of message.content || []) {
       if (block.type === 'text' || block.type === 'thinking') {
         const value = block.text ?? block.thinking;
@@ -130,12 +143,14 @@ class Chat {
 
   userEcho(message) {
     if (!Array.isArray(message.content)) return;
-    message.content.filter((b) => b.type === 'tool_result').forEach((b) => this.toolResult(b));
+    const results = message.content.filter((b) => b.type === 'tool_result');
+    if (results.length) this.entries.push({ type: 'user', message: { content: results } });
+    results.forEach((b) => this.toolResult(b));
   }
 
   replay(entry) {
     const { type, message } = entry;
-    if (type === 'assistant') this.assistant(message);
+    if (type === 'assistant') this.assistant(message, null, entry.uuid);
     else if (Array.isArray(message.content) && message.content.some((b) => b.type === 'tool_result')) this.userEcho(message);
     else this.user(message.content);
   }
@@ -178,6 +193,7 @@ class Chat {
             ? h('button', { onclick: () => allow(req.input, { updatedPermissions: req.permission_suggestions }) }, 'Always allow') : null,
           h('button', { class: 'danger', onclick: () => deny(plan ? 'Keep planning.' : 'The user denied this action.') }, plan ? 'Keep planning' : 'Deny')));
     }
+    card.decide = (ok) => (ok ? allow(req.input) : deny('The user denied this action.'));
     this.asks.set(requestId, card);
     this.stick = true;
     this.add(card);

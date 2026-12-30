@@ -17,6 +17,8 @@ function buildArgs(opts) {
   if (EFFORTS.includes(opts.effort)) args.push('--effort', opts.effort);
   if (opts.resume && /^[\w-]+$/.test(opts.resume)) args.push('--resume', opts.resume);
   if (opts.worktree && !opts.resume) args.push('--worktree');
+  // Branch from an earlier reply, leaving the original conversation alone.
+  if (opts.resume && /^[0-9a-f-]{36}$/.test(opts.resumeAt || '')) args.push('--resume-session-at', opts.resumeAt, '--fork-session');
   if (opts.mcpConfig) args.push('--mcp-config', JSON.stringify(opts.mcpConfig));
   return args;
 }

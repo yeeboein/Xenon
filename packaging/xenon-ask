@@ -1,0 +1,11 @@
+#!/bin/sh
+# Ask Xenon from your launcher. Bind this to a key in your compositor.
+if command -v fuzzel >/dev/null; then
+  q=$(fuzzel --dmenu --lines 0 --prompt 'Ask Xenon: ' </dev/null)
+elif command -v rofi >/dev/null; then
+  q=$(rofi -dmenu -l 0 -p 'Ask Xenon' </dev/null)
+else
+  echo 'xenon-ask needs fuzzel or rofi' >&2
+  exit 1
+fi
+[ -n "$q" ] && exec xenon "--ask=$q"

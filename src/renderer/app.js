@@ -15,7 +15,7 @@ const input = $('#input');
 
 function newState(cwd, extra = {}) {
   const key = crypto.randomUUID();
-  const state = { key, cwd, id: '', title: 'New session', running: false, alive: false, commands: [], context: 0, window: 0, computer: false, log: '', mode: $('#mode').value, ...extra };
+  const state = { key, cwd, id: '', title: 'New session', running: false, alive: false, commands: [], queue: [], model: '', forkFrom: '', resumeAt: '', context: 0, window: 0, computer: false, log: '', mode: $('#mode').value, ...extra };
   state.chat = new Chat(key, answer);
   state.chat.close.addEventListener('click', (e) => { e.stopPropagation(); closeColumn(state); });
   state.chat.column.addEventListener('pointerdown', (e) => { if (current !== state && !e.target.closest('button, a, input, summary')) show(state); });
@@ -34,8 +34,8 @@ async function ensureProcess(state) {
   state.alive = true;
   try {
     await call('session:start', {
-      key: state.key, cwd: state.cwd, resume: state.id || undefined, mode: state.mode,
-      model: $('#model').value, effort: $('#effort').value, worktree: $('#worktree').checked,
+      key: state.key, cwd: state.cwd, resume: state.id || state.forkFrom || undefined, resumeAt: state.id ? undefined : state.resumeAt, mode: state.mode,
+      model: state.model || $('#model').value, effort: $('#effort').value, worktree: $('#worktree').checked,
     });
   } catch (e) {
     state.alive = false;
@@ -90,6 +90,7 @@ function refresh() {
   $('#usage').hidden = percent === null;
   $('#usage').textContent = `${percent}% context`;
   $('#working').hidden = !current?.running;
+  renderChips();
   $('#working-text').textContent = current?.computer ? 'Using your computer…' : 'Working…';
   $('#folder-name').textContent = shortPath(folder);
   $('#folder').title = folder || settings.home;
@@ -183,33 +184,71 @@ async function addFiles(files) {
   renderChips();
 }
 
-function renderChips() {
-  $('#chips').replaceChildren(...attachments.map((a, i) => h('span', { class: 'chip' }, a.name,
-    h('button', { title: 'Remove', onclick: () => { attachments.splice(i, 1); renderChips(); } }, '×'))));
+function addImage(data, name) {
+  attachments.push({ name, image: { type: 'image', source: { type: 'base64', media_type: 'image/png', data } } });
+  renderChips();
+  switchView('chat');
+  input.focus();
 }
 
-async function send(text = input.value.trim(), state = current) {
-  const files = state === current ? attachments : [];
+function renderChips() {
+  const queued = current?.queue || [];
+  $('#chips').replaceChildren(
+    ...queued.map((q, i) => h('span', { class: 'chip queued', title: q.label }, `⏳ ${q.label.slice(0, 40)}`,
+      h('button', { title: 'Remove from queue', onclick: () => { queued.splice(i, 1); renderChips(); } }, '×'))),
+    ...(queued.length && !current.running ? [h('button', { class: 'chip', onclick: () => drain(current) }, 'Send queued now')] : []),
+    ...attachments.map((a, i) => h('span', { class: 'chip' }, a.name,
+      h('button', { title: 'Remove', onclick: () => { attachments.splice(i, 1); renderChips(); } }, '×'))));
+}
+
+/** Send now, or queue behind the task that is running. */
+async function send(text = input.value.trim(), state = current, background = false) {
+  const files = state === current && !background ? attachments : [];
   if (!text && !files.length) return;
+  const fresh = !state;
   if (!state) state = newState(folder);
   const paths = files.filter((a) => a.path).map((a) => `@"${a.path}"`);
   const content = files.filter((a) => a.image).map((a) => a.image);
   const full = [text, ...paths].filter(Boolean).join('\n');
   if (full) content.unshift({ type: 'text', text: full });
-
-  await ensureProcess(state);
-  if (state.title === 'New session') state.title = (text || files[0].name).slice(0, 80);
-  state.running = true;
-  state.updated = Date.now();
-  state.chat.user(content);
-  Cli.prompt(state, full || '[attachment]');
-  await call('session:send', { key: state.key, content });
+  const item = { content, label: full || '[attachment]' };
   if (input.value.trim() === text) input.value = '';
   if (files === attachments) attachments = [];
-  renderChips();
+  if (state.title === 'New session') state.title = (text || files[0].name).slice(0, 80);
   autosize();
-  show(state);
+  if (state.running) {
+    state.queue.push(item);
+    renderChips();
+    return;
+  }
+  if (!background || fresh) show(state);
+  await dispatch(state, item);
   if (settings.showCli && panel !== 'cli') setPanel('cli');
+}
+
+async function dispatch(state, item) {
+  state.running = true;
+  state.updated = Date.now();
+  refresh();
+  try {
+    // A new worktree does not exist yet, so there is nothing to snapshot for it.
+    const newTree = !state.id && !state.forkFrom && $('#worktree').checked;
+    const tree = newTree ? null : await call('checkpoint:take', state.cwd);
+    await ensureProcess(state);
+    state.chat.user(item.content, tree ? { tree, cwd: state.cwd || settings.home } : {});
+    Cli.prompt(state, item.label);
+    await call('session:send', { key: state.key, content: item.content });
+  } catch (e) {
+    state.running = false;
+    refresh();
+    throw e;
+  }
+}
+
+function drain(state) {
+  const next = state.queue.shift();
+  if (next) dispatch(state, next);
+  renderChips();
 }
 
 function stop() {
@@ -223,11 +262,40 @@ function autosize() {
   input.style.height = `${input.scrollHeight}px`;
 }
 
+const fileCache = { folder: null, at: 0, files: [] };
+
+function projectFiles() {
+  if (fileCache.folder !== folder || Date.now() - fileCache.at > 15000) {
+    Object.assign(fileCache, { folder, at: Date.now(), files: fileCache.folder === folder ? fileCache.files : [] });
+    call('project:files', folder).then((files) => { fileCache.files = files; renderSlash(); });
+  }
+  return fileCache.files;
+}
+
+/** Entries for the menu above the message box: /commands or @files. */
 function slashMatches() {
-  const m = input.value.match(/^\/([\w:-]*)$/);
-  if (!m) return [];
-  const commands = current?.commands.length ? current.commands : settings.commands || [];
-  return commands.filter((c) => c.name.includes(m[1])).slice(0, 40);
+  const command = input.value.match(/^\/([\w:-]*)$/);
+  if (command) {
+    const all = current?.commands.length ? current.commands : settings.commands || [];
+    return all.filter((c) => c.name.includes(command[1])).slice(0, 40)
+      .map((c) => ({ text: `/${c.name}`, detail: c.description || '', insert: () => pickSlash(c) }));
+  }
+  const before = input.value.slice(0, input.selectionStart);
+  const at = before.match(/(^|\s)@([\w./-]*)$/);
+  if (!at) return [];
+  const q = at[2].toLowerCase();
+  return projectFiles().filter((f) => f.toLowerCase().includes(q)).sort((a, b) => a.length - b.length).slice(0, 30).map((file) => ({
+    text: `@${file}`,
+    detail: '',
+    insert: () => {
+      const start = before.length - at[2].length - 1;
+      const mention = /\s/.test(file) ? `@"${file}" ` : `@${file} `;
+      input.value = input.value.slice(0, start) + mention + input.value.slice(before.length);
+      input.setSelectionRange(start + mention.length, start + mention.length);
+      $('#slash').hidden = true;
+      input.focus();
+    },
+  }));
 }
 
 function renderSlash() {
@@ -235,7 +303,7 @@ function renderSlash() {
   const menu = $('#slash');
   menu.hidden = !matches.length;
   slashIndex = Math.min(slashIndex, Math.max(matches.length - 1, 0));
-  menu.replaceChildren(...matches.map((c, i) => h('button', { class: i === slashIndex ? 'sel' : '', onclick: () => pickSlash(c) }, `/${c.name} `, h('small', {}, c.description || ''))));
+  menu.replaceChildren(...matches.map((m, i) => h('button', { class: i === slashIndex ? 'sel' : '', onclick: m.insert }, `${m.text} `, h('small', {}, m.detail))));
   $('.sel', menu)?.scrollIntoView({ block: 'nearest' });
 }
 
@@ -269,7 +337,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
     if (msg.cwd) state.cwd = msg.cwd; // differs when a worktree is used
   } else if (msg.type === 'stream_event') {
     if (!msg.parent_tool_use_id) chat.stream(msg.event);
-  } else if (msg.type === 'assistant') chat.assistant(msg.message, msg.parent_tool_use_id);
+  } else if (msg.type === 'assistant') chat.assistant(msg.message, msg.parent_tool_use_id, msg.uuid);
   else if (msg.type === 'user') chat.userEcho(msg.message);
   else if (msg.type === 'control_request' && msg.request.subtype === 'can_use_tool') {
     chat.ask(msg.request_id, msg.request);
@@ -284,7 +352,9 @@ window.xenon.on('session:message', ({ key, msg }) => {
     if (msg.is_error) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
     state.window = Math.max(state.window, ...Object.values(msg.modelUsage || {}).map((m) => m.contextWindow || 0));
     loadHistory();
-    if (state === current) refresh();
+    refresh();
+    // Queued messages wait for a person if the task failed or was stopped.
+    if (!msg.is_error && msg.subtype === 'success') drain(state);
   }
 });
 
@@ -341,7 +411,9 @@ function setPanel(name, startShell = true) {
   $('#panel').hidden = !name;
   $('#term').hidden = name !== 'terminal';
   $('#cli').hidden = name !== 'cli';
-  $('#panel-body').hidden = name === 'terminal' || name === 'cli';
+  $('#preview').hidden = name !== 'preview';
+  if (name === 'preview') buildPreview();
+  $('#panel-body').hidden = ['terminal', 'cli', 'preview'].includes(name);
   $$('header .tab').forEach((b) => b.classList.toggle('active', b.dataset.panel === name));
   if (name === 'terminal' && startShell) {
     if (!termLive) terminal();
@@ -352,13 +424,9 @@ function setPanel(name, startShell = true) {
 async function refreshPanel() {
   const body = $('#panel-body');
   if (panel === 'cli') Cli.show(current);
-  else if (panel === 'changes') {
-    const d = await call('project:diff', folder);
-    if (panel !== 'changes') return;
-    if (!d.repo) body.replaceChildren(h('p', { class: 'dim' }, 'This folder is not a git repository.'));
-    else if (!d.status) body.replaceChildren(h('p', { class: 'dim' }, 'No uncommitted changes.'));
-    else body.replaceChildren(h('pre', {}, d.status), d.diff ? diffBlock(d.diff) : '');
-  } else if (panel === 'files') await listFiles('.');
+  else if (panel === 'changes') await changesPanel(body, folder || settings.home);
+  else if (panel === 'replay') await replayPanel(body);
+  else if (panel === 'files') await listFiles('.');
 }
 
 async function listFiles(dir) {
@@ -398,8 +466,25 @@ async function saveSettings(patch) {
   applySettings();
 }
 
+async function togglePin(id) {
+  if (!id) { toast('Send a message first, then pin it.'); return; }
+  await saveSettings({ pinned: settings.pinned.includes(id) ? settings.pinned.filter((p) => p !== id) : [...settings.pinned, id] });
+  renderSidebar();
+}
+
+async function exportItem(item) {
+  if (item.state) { await exportChat(item.state); return; }
+  const state = newState(item.cwd, { id: item.id, title: item.title });
+  (await call('history:load', item.file)).forEach((e) => state.chat.replay(e));
+  await exportChat(state);
+  state.chat.column.remove();
+  open.delete(state.key);
+}
+
 function applySettings() {
   document.documentElement.dataset.theme = settings.theme;
+  document.documentElement.style.setProperty('--accent', settings.accent);
+  document.documentElement.style.setProperty('--accent-soft', `color-mix(in srgb, ${settings.accent} 13%, transparent)`);
   $('header .tab[data-panel=cli]').hidden = !settings.showCli;
   if (!settings.showCli && panel === 'cli') setPanel('');
 }
@@ -418,6 +503,7 @@ async function pickFolder() {
 }
 
 $('#new-session').addEventListener('click', newSession);
+$('#palette-button').addEventListener('click', Palette.toggle);
 $('#usage').addEventListener('click', () => switchView('usage'));
 $$('.nav[data-view]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
 $$('header .tab').forEach((b) => b.addEventListener('click', () => setPanel(panel === b.dataset.panel ? '' : b.dataset.panel)));
@@ -456,9 +542,9 @@ input.addEventListener('keydown', (e) => {
     e.preventDefault();
     slashIndex = (slashIndex + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
     renderSlash();
-  } else if (matches.length && (e.key === 'Tab' || (e.key === 'Enter' && input.value !== `/${matches[slashIndex].name}`))) {
+  } else if (matches.length && (e.key === 'Tab' || (e.key === 'Enter' && input.value !== matches[slashIndex].text))) {
     e.preventDefault();
-    pickSlash(matches[slashIndex]);
+    matches[slashIndex].insert();
   } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     $('#slash').hidden = true;
@@ -479,6 +565,7 @@ document.addEventListener('keydown', (e) => {
   if (e.target.closest('#term, #cli, .group-name')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') { if (!$('#slash').hidden) $('#slash').hidden = true; else stop(); }
+  else if (ctrl && e.key === 'k') { e.preventDefault(); Palette.toggle(); }
   else if (ctrl && e.key === 'n') { e.preventDefault(); newSession(); }
   else if (ctrl && e.key === 'b') { e.preventDefault(); document.body.classList.toggle('no-sidebar'); }
   else if (ctrl && e.key === '`') { e.preventDefault(); setPanel(panel === 'terminal' ? '' : 'terminal'); }
@@ -497,11 +584,21 @@ document.addEventListener('click', (e) => {
 
 window.xenon.on('app:quick', () => newSession());
 window.xenon.on('app:task', runTask);
+window.xenon.on('app:warning', toast);
+window.xenon.on('app:image', (data) => addImage(data, 'screen-region.png'));
+window.xenon.on('app:action', (action) => {
+  newSession();
+  if (action.type === 'ask') send(action.text, newState(folder, { mode: 'default' }));
+});
+window.xenon.on('notify:answer', ({ key, requestId, allow }) => {
+  open.get(key)?.chat.asks.get(requestId)?.decide(allow);
+  refresh();
+});
 
 (async () => {
   settings = await call('settings:get');
   Sidebar.init({ settings: () => settings, save: saveSettings, render: renderSidebar, shortPath, rename, remove,
-    open: (item) => openHistory(item), openColumn: (item) => openHistory(item, true) });
+    open: (item) => openHistory(item), openColumn: (item) => openHistory(item, true), pin: togglePin, export: exportItem });
   applySettings();
   $('#mode').value = settings.mode;
   $('#model').value = settings.model;
@@ -510,4 +607,5 @@ window.xenon.on('app:task', runTask);
   Pages.init({ cwd: () => folder, current: () => current, settings: () => settings, save: saveSettings, terminal, runTask });
   newSession();
   await loadHistory();
+  await call('app:ready');
 })();

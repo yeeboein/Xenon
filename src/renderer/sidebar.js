@@ -31,6 +31,12 @@ const Sidebar = (() => {
 
   /** Split sessions into ordered [{ id, name, items }] sections. */
   function sections(items, settings) {
+    const pinned = items.filter((i) => settings.pinned.includes(i.id));
+    const rest = items.filter((i) => !settings.pinned.includes(i.id));
+    return [...(pinned.length ? [{ id: 'pinned', name: 'Pinned', items: pinned }] : []), ...grouped(rest, settings)];
+  }
+
+  function grouped(items, settings) {
     const by = settings.groupBy;
     if (by === 'group') {
       const out = settings.groups.map((g) => ({ id: g.id, name: g.name, items: [], custom: g }));
@@ -90,6 +96,8 @@ const Sidebar = (() => {
     const groups = ctx.settings().groups;
     openMenu(anchor, [
       { label: 'Open in new column', run: () => ctx.openColumn(item) },
+      item.id && { label: ctx.settings().pinned.includes(item.id) ? 'Unpin' : 'Pin to top', run: () => ctx.pin(item.id) },
+      { label: 'Export as Markdown', run: () => ctx.export(item) },
       item.id && { label: 'Rename', run: () => ctx.rename(item) },
       item.id && { heading: 'Move to group' },
       ...(item.id ? groups.map((g) => ({ label: g.name, run: () => assign(item.id, g.id) })) : []),
@@ -126,7 +134,7 @@ const Sidebar = (() => {
         h('span', {}, g ? `${collapsed ? '▸' : '▾'} ${section.name}` : section.name),
         g ? h('button', { class: 'act', title: 'Delete group (sessions are kept)', onclick: (e) => { e.stopPropagation(); updateGroups(settings.groups.filter((x) => x.id !== g.id)); } }, '×') : null);
       if (g) head.addEventListener('click', () => updateGroups(settings.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x))));
-      if (settings.groupBy === 'group') {
+      if (settings.groupBy === 'group' && section.id !== 'pinned') {
         head.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-session')) { e.preventDefault(); e.stopPropagation(); head.classList.add('drop'); } });
         head.addEventListener('dragleave', () => head.classList.remove('drop'));
         head.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); assign(e.dataTransfer.getData('text/x-session'), section.id); });

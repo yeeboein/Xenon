@@ -9,6 +9,8 @@ const history = require('./history');
 const ext = require('./extensions');
 const { isDue } = require('./schedule');
 const { createRim } = require('./rim');
+const project = require('./project');
+const linux = require('./linux');
 
 const ROOT = path.join(__dirname, '..', '..');
 const ICON = path.join(ROOT, 'assets', 'xenon.png');
@@ -22,7 +24,7 @@ const terms = new Map();
 const allowedRoots = new Set();
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-const DEFAULTS = { theme: 'dark', bin: 'claude', model: '', effort: '', mode: 'default', allowBypass: false, showCli: false, groupBy: 'date', groups: [], sessionGroup: {}, limits: null, computerUse: false, closeToTray: true, recent: [], titles: {}, tasks: [] };
+const DEFAULTS = { theme: 'dark', bin: 'claude', model: '', effort: '', mode: 'default', allowBypass: false, showCli: false, accent: '#5b93ff', warnAt: 80, holdTasks: true, notifyButtons: true, pauseOnMouse: true, allowApps: '', recordReplay: true, prompts: [], pinned: [], previewUrl: 'http://localhost:3000', groupBy: 'date', groups: [], sessionGroup: {}, limits: null, computerUse: false, closeToTray: true, recent: [], titles: {}, tasks: [] };
 let settings = { ...DEFAULTS };
 
 // Apps started from a launcher often miss the per-user bin folders.
@@ -88,24 +90,122 @@ function watchActivity() {
   });
 }
 
+const replayDir = () => path.join(app.getPath('userData'), 'replay');
+const resumeFile = (key) => path.join(app.getPath('userData'), `resume-${path.basename(key)}`);
+
+/** Replays hold screenshots, so they are only kept for a week. */
+function pruneReplays() {
+  let runs = [];
+  try { runs = fs.readdirSync(replayDir()); } catch { return; }
+  for (const run of runs) {
+    const dir = path.join(replayDir(), run);
+    if (Date.now() - fs.statSync(dir).mtimeMs > 7 * 86400e3) fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function listReplays() {
+  let runs = [];
+  try { runs = fs.readdirSync(replayDir()); } catch { return []; }
+  return runs.map((run) => {
+    let steps = [];
+    try {
+      steps = fs.readFileSync(path.join(replayDir(), run, 'log.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).slice(-200);
+    } catch { /* empty run */ }
+    return { run, steps };
+  }).filter((r) => r.steps.length).sort((a, b) => b.steps[0].t - a.steps[0].t).slice(0, 10);
+}
+
+/** Highest usage among limit windows that have not reset yet, as a percentage. */
+function limitUsed() {
+  const open = Object.values(settings.limits || {}).filter((w) => w && typeof w.utilization === 'number' && (!w.resetsAt || w.resetsAt * 1000 > Date.now()));
+  return open.length ? Math.max(...open.map((w) => w.utilization * 100)) : null;
+}
+
+const warned = new Set();
+function warnUsage(windows) {
+  for (const [name, w] of Object.entries(windows)) {
+    const pct = w.utilization * 100;
+    const id = `${name}:${w.resetsAt}`;
+    if (!(pct >= settings.warnAt) || warned.has(id)) continue;
+    warned.add(id);
+    const text = `${Math.round(pct)}% of your ${name.replace(/_/g, ' ')} limit is used.`;
+    emit('app:warning', text);
+    if (Notification.isSupported()) new Notification({ title: 'Xenon usage', body: text, icon: ICON }).show();
+  }
+}
+
+// Permission requests waiting on a notification button.
+const offered = new Map();
+function withdraw(id) {
+  offered.get(id)?.();
+  offered.delete(id);
+}
+function offerButtons(key, msg) {
+  const req = msg.request;
+  const summary = String(req.input?.command || req.input?.file_path || req.input?.url || '');
+  // Anything too long to read in full must be approved in the app.
+  if (!settings.notifyButtons || (win && win.isFocused()) || ['AskUserQuestion', 'ExitPlanMode'].includes(req.tool_name)
+    || !summary || summary.length > 180 || summary.includes('\n') || !linux.has('notify-send')) return false;
+  offered.set(msg.request_id, linux.askNotification(`Allow ${req.tool_name}?`, summary.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])), (allow) => {
+    offered.delete(msg.request_id);
+    emit('notify:answer', { key, requestId: msg.request_id, allow });
+  }));
+  return true;
+}
+
+/** Actions passed on the command line, held until the window is ready. */
+let pendingAction = null;
+let rendererReady = false;
+function runAction(action) {
+  if (!action) return showWindow();
+  if (!rendererReady) { pendingAction = action; return undefined; }
+  if (action.type === 'region') return grabRegion();
+  showWindow();
+  emit('app:action', action);
+  return undefined;
+}
+
+async function grabRegion() {
+  const hidden = win && win.isVisible();
+  if (hidden) win.hide();
+  try {
+    await new Promise((r) => setTimeout(r, 250));
+    const data = await linux.captureRegion();
+    showWindow();
+    if (data) emit('app:image', data);
+  } catch (e) {
+    showWindow();
+    emit('app:warning', e.message);
+  }
+}
+
 function released(key) {
   rim?.hide(key);
   emit('computer:active', { key, active: false });
 }
 
-function startSession({ key, cwd, mode, model, effort, resume, worktree }) {
+function startSession({ key, cwd, mode, model, effort, resume, resumeAt, worktree }) {
   if (sessions.has(key)) sessions.get(key).kill();
   const mcpConfig = settings.computerUse
-    ? { mcpServers: { computer: { command: process.execPath, args: [unpacked(path.join(ROOT, 'src', 'computer-use.js'))], env: { ELECTRON_RUN_AS_NODE: '1', XENON_ACTIVITY: path.join(activityDir(), path.basename(key)) } } } }
+    ? { mcpServers: { computer: { command: process.execPath, args: [unpacked(path.join(ROOT, 'src', 'computer-use.js'))], env: {
+      ELECTRON_RUN_AS_NODE: '1',
+      XENON_ACTIVITY: path.join(activityDir(), path.basename(key)),
+      XENON_RESUME: resumeFile(key),
+      XENON_PAUSE_ON_MOUSE: settings.pauseOnMouse ? '1' : '0',
+      XENON_ALLOW_APPS: String(settings.allowApps || ''),
+      ...(settings.recordReplay ? { XENON_REPLAY: path.join(replayDir(), path.basename(key)) } : {}),
+    } } } }
     : null;
-  const s = new Session({ bin: settings.bin, cwd: checkDir(cwd), mode, model, effort, resume, worktree, allowBypass: settings.allowBypass, mcpConfig });
+  const s = new Session({ bin: settings.bin, cwd: checkDir(cwd), mode, model, effort, resume, resumeAt, worktree, allowBypass: settings.allowBypass, mcpConfig });
   sessions.set(key, s);
   s.on('ready', (info) => emit('session:ready', { key, info }));
   s.on('message', (msg) => {
+    if (msg.type === 'system' && msg.subtype === 'init') trust(msg.cwd); // worktrees get their own folder
     emit('session:message', { key, msg });
     if (msg.type === 'result') { released(key); notify('Xenon', 'Your task has finished.'); }
-    if (msg.type === 'rate_limit_event' && msg.rate_limit_info?.unifiedWindows) saveSettings({ limits: msg.rate_limit_info.unifiedWindows });
-    if (msg.type === 'control_request') notify('Xenon needs you', 'A permission request is waiting.');
+    if (msg.type === 'rate_limit_event' && msg.rate_limit_info?.unifiedWindows) { saveSettings({ limits: msg.rate_limit_info.unifiedWindows }); warnUsage(msg.rate_limit_info.unifiedWindows); }
+    if (msg.type === 'control_request' && !offerButtons(key, msg)) notify('Xenon needs you', 'A permission request is waiting.');
+    if (msg.type === 'control_cancel_request') withdraw(msg.request_id);
   });
   s.on('exit', (info) => {
     if (sessions.get(key) === s) { sessions.delete(key); released(key); }
@@ -163,8 +263,14 @@ const handlers = {
     return r.canceled ? [] : r.filePaths;
   },
   'session:start': startSession,
-  'session:send': ({ key, content }) => sessions.get(key)?.send(content),
-  'session:respond': ({ key, requestId, response }) => sessions.get(key)?.respond(requestId, response),
+  'session:send': ({ key, content }) => {
+    fs.writeFileSync(resumeFile(key), String(Date.now())); // a new message lifts a mouse pause
+    sessions.get(key)?.send(content);
+  },
+  'session:respond': ({ key, requestId, response }) => {
+    withdraw(requestId);
+    sessions.get(key)?.respond(requestId, response);
+  },
   'session:control': ({ key, request }) => {
     if (!['interrupt', 'set_permission_mode', 'set_model', 'get_context_usage', 'get_usage'].includes(request.subtype)) throw new Error('bad request');
     return sessions.get(key)?.control(request);
@@ -182,6 +288,49 @@ const handlers = {
     }
   },
   'usage:history': () => history.usageStats(30),
+  'history:search': async (q) => {
+    const found = await history.searchSessions(q);
+    found.forEach((s) => trust(s.cwd));
+    return found;
+  },
+
+  'checkpoint:take': async (cwd) => {
+    // Never snapshot the whole home folder, even if it is a repository.
+    const dir = checkDir(cwd);
+    if (dir === os.homedir()) return null;
+    const snap = await project.snapshot(dir).catch(() => null);
+    return snap && snap.tree;
+  },
+  'checkpoint:changes': async ({ cwd, tree }) => (await project.changes(checkDir(cwd), tree)).files,
+  'checkpoint:restore': ({ cwd, tree }) => project.restore(checkDir(cwd), tree),
+  'git:suggest': (cwd) => project.suggestMessage(checkDir(cwd), settings.bin),
+  'git:commit': ({ cwd, message }) => project.commit(checkDir(cwd), message),
+  'git:push': (cwd) => project.push(checkDir(cwd)),
+  'git:pr': (cwd) => project.pullRequest(checkDir(cwd)),
+  'project:files': (cwd) => project.listFiles(checkDir(cwd)),
+
+  'preview:capture': async (rect) => {
+    const r = Object.fromEntries(['x', 'y', 'width', 'height'].map((k) => [k, Math.max(0, Math.round(Number(rect[k]) || 0))]));
+    return (await win.webContents.capturePage(r)).toPNG().toString('base64');
+  },
+  'replay:list': () => listReplays(),
+  'replay:image': ({ run, file }) => fs.readFileSync(path.join(replayDir(), path.basename(run), path.basename(file).replace(/[^\w.-]/g, ''))).toString('base64'),
+  'replay:clear': () => fs.rmSync(replayDir(), { recursive: true, force: true }),
+  'chat:export': async ({ name, text }) => {
+    const safe = String(name).replace(/[^\w -]+/g, '').trim().slice(0, 60) || 'chat';
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(os.homedir(), `${safe}.md`) });
+    if (r.canceled) return null;
+    fs.writeFileSync(r.filePath, String(text));
+    return r.filePath;
+  },
+  'status:set': (status) => linux.writeStatus({ ...status, limit: limitUsed() }),
+  'region:grab': () => grabRegion(),
+  'app:ready': () => {
+    rendererReady = true;
+    const action = pendingAction;
+    pendingAction = null;
+    if (action) runAction(action);
+  },
   'history:list': async () => {
     const list = await history.listSessions();
     list.forEach((s) => { trust(s.cwd); if (settings.titles[s.id]) s.title = settings.titles[s.id]; });
@@ -253,6 +402,7 @@ function createWindow() {
   win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => { handlers['link:open'](url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('did-start-loading', () => { rendererReady = false; });
   win.on('close', (e) => {
     if (!quitting && settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
   });
@@ -271,14 +421,16 @@ function quickEntry() {
 function runDueTasks() {
   for (const task of settings.tasks) {
     if (!isDue(task)) continue;
+    // Held tasks are not marked as run, so they start once the limit resets.
+    if (settings.holdTasks && limitUsed() >= settings.warnAt) continue;
     saveSettings({ tasks: settings.tasks.map((t) => (t.id === task.id ? { ...t, lastRun: Date.now() } : t)) });
     emit('app:task', task);
   }
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!app.requestSingleInstanceLock({ action: linux.parseActions(process.argv) })) app.quit();
 else {
-  app.on('second-instance', showWindow);
+  app.on('second-instance', (_e, _argv, _cwd, data) => runAction(data && data.action));
   app.whenReady().then(() => {
     loadSettings();
     settings.recent.forEach(trust);
@@ -295,6 +447,9 @@ else {
     ]));
     rim = createRim(interrupt);
     watchActivity();
+    pruneReplays();
+    pendingAction = linux.parseActions(process.argv);
+    linux.writeStatus({ limit: limitUsed() });
     createWindow();
     try {
       tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 22, height: 22 }));
@@ -308,11 +463,14 @@ else {
       tray.on('click', showWindow);
     } catch { tray = null; }
     globalShortcut.register('CommandOrControl+Alt+Space', quickEntry);
+    globalShortcut.register('CommandOrControl+Alt+S', grabRegion);
     setInterval(runDueTasks, 30000);
   });
   app.on('before-quit', () => { quitting = true; });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    linux.clearStatus();
+    offered.forEach((stop) => stop());
     sessions.forEach((s) => s.kill());
     terms.forEach((p) => p.kill());
   });
