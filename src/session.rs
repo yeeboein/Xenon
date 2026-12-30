@@ -26,6 +26,8 @@ pub struct Options {
     pub mcp_config: Option<Value>,
     /// Extra instructions added to the system prompt.
     pub system: String,
+    /// Shell commands this session may never run.
+    pub blocked: Vec<String>,
 }
 
 fn only(s: &str, extra: &str) -> bool {
@@ -47,6 +49,10 @@ pub fn build_args(o: &Options) -> Vec<String> {
         add(&["--resume-session-at", &o.resume_at, "--fork-session"]);
     }
     if let Some(c) = &o.mcp_config { add(&["--mcp-config", &c.to_string()]); }
+    if !o.blocked.is_empty() {
+        add(&["--disallowedTools"]);
+        for c in &o.blocked { add(&[&format!("Bash({c}:*)")]); }
+    }
     if !o.system.is_empty() { add(&["--append-system-prompt", &o.system]); }
     a
 }

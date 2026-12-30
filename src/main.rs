@@ -45,6 +45,7 @@ struct State {
     offered: Mutex<HashMap<String, i32>>,
     warned: Mutex<HashSet<String>>,
     in_use: Mutex<HashSet<String>>,
+    modes: Mutex<HashMap<String, String>>,
     pending: Mutex<Option<Value>>,
     ready: Mutex<bool>,
 }
@@ -57,7 +58,7 @@ fn defaults() -> Map<String, Value> {
         "computerUse": false, "closeToTray": true, "showCli": false, "accent": "#5b93ff", "warnAt": 80, "holdTasks": true,
         "notifyButtons": true, "pauseOnMouse": true, "allowApps": "", "recordReplay": true, "prompts": [], "pinned": [],
         "previewUrl": "http://localhost:3000", "uncategorisedCollapsed": false, "groups": [], "sessionGroup": {}, "limits": null,
-        "recent": [], "titles": {}, "tasks": [], "displayName": "", "picture": "", "extraModels": []
+        "recent": [], "titles": {}, "tasks": [], "autoBash": false, "blockedCommands": "sudo, rm, mkfs, dd, shutdown, reboot", "displayName": "", "picture": "", "extraModels": []
     }).as_object().cloned().unwrap()
 }
 
@@ -276,10 +277,32 @@ fn offer_buttons(app: &AppHandle, key: &str, msg: &Value) -> bool {
     true
 }
 
+/// Answer a shell permission request without the user, if they chose that in
+/// Settings. Plan mode still asks.
+fn answer_bash(app: &AppHandle, key: &str, msg: &Value) -> bool {
+    let st = state(app);
+    let request = &msg["request"];
+    if !st.flag("autoBash") || request["subtype"] != "can_use_tool" || request["tool_name"] != "Bash" { return false; }
+    if st.modes.lock().unwrap().get(key).is_some_and(|m| m == "plan") { return false; }
+    let command = request["input"]["command"].as_str().unwrap_or("");
+    let response = match linux::check_command(command, &linux::blocked_list(&st.text("blockedCommands"))) {
+        linux::Verdict::Allow => json!({ "behavior": "allow", "updatedInput": request["input"] }),
+        linux::Verdict::Block(entry) => json!({ "behavior": "deny", "message": format!("The user has blocked `{entry}` in Xenon's settings. Do not work around this.") }),
+        linux::Verdict::Ask => return false,
+    };
+    let Some(session) = st.sessions.lock().unwrap().get(key).cloned() else { return false };
+    session.respond(msg["request_id"].as_str().unwrap_or(""), response);
+    true
+}
+
 fn on_message(app: &AppHandle, key: &str, msg: Value) {
     let st = state(app);
     let kind = msg["type"].as_str().unwrap_or("").to_string();
     if kind == "system" && msg["subtype"] == "init" { st.trust(msg["cwd"].as_str().unwrap_or("")); } // worktrees get their own folder
+    if let Some(mode) = msg["permissionMode"].as_str() {
+        st.modes.lock().unwrap().insert(key.to_string(), mode.to_string());
+    }
+    if kind == "control_request" && answer_bash(app, key, &msg) { return; }
     emit(app, "session:message", json!({ "key": key, "msg": msg }));
     if kind == "assistant" {
         let blocks = msg["message"]["content"].as_array();
@@ -333,7 +356,9 @@ fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
         allow_bypass: st.flag("allowBypass"),
         mcp_config,
         system: extras::guide(&plugins_dir()),
+        blocked: if st.flag("autoBash") { linux::blocked_list(&st.text("blockedCommands")) } else { Vec::new() },
     };
+    st.modes.lock().unwrap().insert(key.clone(), get("mode"));
     let (handle, id) = (app.clone(), key.clone());
     // The reader thread must not look this session up before it has been stored.
     let mut sessions = st.sessions.lock().unwrap();
@@ -569,6 +594,7 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
             let request = a["request"].clone();
             let allowed = ["interrupt", "set_permission_mode", "set_model", "get_context_usage", "get_usage"];
             if !allowed.contains(&request["subtype"].as_str().unwrap_or("")) { return Err("bad request".into()); }
+            if let Some(mode) = request["mode"].as_str() { st.modes.lock().unwrap().insert(s("key"), mode.to_string()); }
             match session() { Some(x) => x.control(request)?, None => Value::Null }
         }
         "session:stop" => {

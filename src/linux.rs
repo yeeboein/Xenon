@@ -192,3 +192,54 @@ mod computer_tests {
         assert!(!uses_computer("mcp__github__search", &Value::Null));
     }
 }
+
+/// What to do with a shell command when the user lets commands run without asking.
+#[derive(Debug, PartialEq)]
+pub enum Verdict { Allow, Ask, Block(String) }
+
+/// The blocked list as typed in Settings: commas or new lines.
+pub fn blocked_list(text: &str) -> Vec<String> {
+    text.split([',', '\n']).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty() && !s.starts_with('-') && !s.contains(['(', ')', '*', ':']))
+        .collect()
+}
+
+/// Block a command that runs a blocked program. One that only mentions it, for
+/// instance inside quotes, might still run it, so that one is left to the user.
+pub fn check_command(command: &str, blocked: &[String]) -> Verdict {
+    let clean = |w: &str| w.trim_matches(['"', '\'', '\\', '$', '{', '}']).to_string();
+    let parts: Vec<Vec<String>> = command.split([';', '|', '&', '\n', '(', ')', '`'])
+        .map(|p| p.split_whitespace().map(clean).collect()).collect();
+    let mut verdict = Verdict::Allow;
+    for entry in blocked {
+        let wanted: Vec<&str> = entry.split(' ').collect();
+        let matches = |words: &[String]| words.len() >= wanted.len() && wanted.iter().zip(words).enumerate().all(|(i, (w, word))| {
+            // `/usr/bin/rm` is rm, and `mkfs` covers `mkfs.ext4`.
+            let word = if i == 0 { word.rsplit('/').next().unwrap_or(word) } else { word };
+            word == *w || (i == 0 && word.strip_prefix(w).is_some_and(|r| r.starts_with('.')))
+        });
+        for words in &parts {
+            let start = words.iter().position(|w| !w.contains('=') && !["sudo", "env", "nohup", "timeout", "exec", "then", "do", "time", "command"].contains(&w.as_str()) && w.parse::<f64>().is_err());
+            // The wrappers count too, so that blocking sudo blocks `sudo ls`.
+            if (0..=start.unwrap_or(0)).any(|i| matches(&words[i.min(words.len())..])) { return Verdict::Block(entry.clone()); }
+            if (0..words.len()).any(|i| matches(&words[i..])) { verdict = Verdict::Ask; }
+        }
+    }
+    verdict
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn blocked_commands() {
+        let list = blocked_list("sudo, rm\nmkfs, git push, --bad, Bash(x)");
+        assert_eq!(list, ["sudo", "rm", "mkfs", "git push"]);
+        for c in ["rm -rf x", "ls && /bin/rm x", "sudo ls", "FOO=1 rm x", "mkfs.ext4 /dev/sda", "git push -f", "echo $(rm x)", "timeout 5 rm x"] {
+            assert!(matches!(check_command(c, &list), Verdict::Block(_)), "{c}");
+        }
+        for c in ["bash -c 'rm -rf x'", "find . -exec rm {} +", "ls | xargs rm"] { assert_eq!(check_command(c, &list), Verdict::Ask, "{c}"); }
+        for c in ["ls -la", "git status", "npm run format", "cargo build"] { assert_eq!(check_command(c, &list), Verdict::Allow, "{c}"); }
+    }
+}

@@ -194,7 +194,9 @@ class Chat {
           h('button', { class: 'primary', onclick: () => allow(req.input) }, plan ? 'Approve plan' : 'Allow once'),
           !plan && req.permission_suggestions?.length
             ? h('button', { onclick: () => allow(req.input, { updatedPermissions: req.permission_suggestions }) }, 'Always allow') : null,
-          h('button', { class: 'danger', onclick: () => deny(plan ? 'Keep planning.' : 'The user denied this action.') }, plan ? 'Keep planning' : 'Deny')));
+          h('button', { class: 'danger', onclick: () => deny(plan ? 'Keep planning.' : 'The user denied this action.') }, plan ? 'Keep planning' : 'Deny')),
+        req.tool_name === 'Bash' && !settings.autoBash
+          ? h('button', { class: 'quiet hint-link', onclick: () => switchView('settings') }, 'You can auto approve these in Settings') : null);
     }
     card.decide = (ok) => (ok ? allow(req.input) : deny('The user denied this action.'));
     card.toolUse = req.tool_use_id;

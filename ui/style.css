@@ -394,3 +394,5 @@ body.rim::after { content: 'Xenon is using your computer · Ctrl+Alt+Esc stops i
 .tool img { cursor: zoom-in; }
 #lightbox { position: fixed; inset: 0; z-index: 35; display: grid; place-items: center; padding: 30px; background: #000c; cursor: zoom-out; }
 #lightbox img { max-width: 100%; max-height: calc(100vh - 60px); object-fit: contain; }
+.ask .hint-link { display: block; padding: 6px 0 0; text-decoration: underline; cursor: pointer; }
+.setting textarea { min-width: 260px; }
