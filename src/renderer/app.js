@@ -5,6 +5,8 @@ let current = null; // the session being viewed
 let folder = '';
 let attachments = [];
 let panel = '';
+let columns = []; // sessions shown side by side
+const MAX_COLUMNS = 4;
 let slashIndex = 0;
 const open = new Map(); // key -> session state
 const input = $('#input');
@@ -13,8 +15,11 @@ const input = $('#input');
 
 function newState(cwd, extra = {}) {
   const key = crypto.randomUUID();
-  const state = { key, cwd, id: '', title: 'New session', running: false, alive: false, commands: [], usage: '', mode: $('#mode').value, ...extra };
+  const state = { key, cwd, id: '', title: 'New session', running: false, alive: false, commands: [], context: 0, window: 0, computer: false, log: '', mode: $('#mode').value, ...extra };
   state.chat = new Chat(key, answer);
+  state.chat.close.addEventListener('click', (e) => { e.stopPropagation(); closeColumn(state); });
+  state.chat.column.addEventListener('pointerdown', (e) => { if (current !== state && !e.target.closest('button, a, input, summary')) show(state); });
+  state.chat.column.addEventListener('focusin', () => { if (current !== state) show(state); });
   open.set(key, state);
   return state;
 }
@@ -38,26 +43,58 @@ async function ensureProcess(state) {
   }
 }
 
-function show(state) {
+/** Focus a session, putting it in the focused column if it is not on screen. */
+function show(state, split = false) {
+  if (state && !columns.includes(state)) {
+    if (split && columns.length && columns.length < MAX_COLUMNS) columns.push(state);
+    else {
+      if (split && columns.length >= MAX_COLUMNS) toast(`Up to ${MAX_COLUMNS} columns. Replacing the current one.`);
+      const at = columns.indexOf(current);
+      if (at >= 0) columns[at] = state;
+      else if (columns.length) columns[columns.length - 1] = state;
+      else columns.push(state);
+    }
+  }
   current = state;
-  for (const s of open.values()) s.chat.el.hidden = s !== state;
   if (state) {
     folder = state.cwd;
     $('#mode').value = state.mode;
-    state.chat.scroll();
   }
+  layoutColumns();
+  state?.chat.scroll();
   switchView('chat');
   refresh();
+}
+
+function layoutColumns() {
+  for (const s of open.values()) s.chat.column.hidden = !current || !columns.includes(s);
+  columns.forEach((s, i) => {
+    // Moving a node resets its scroll position, so only move when out of order.
+    if ($('#transcripts').children[i] !== s.chat.column) $('#transcripts').insertBefore(s.chat.column, $('#transcripts').children[i] || null);
+    s.chat.column.classList.toggle('focused', s === current);
+  });
+  $('#transcripts').classList.toggle('split', columns.length > 1);
+}
+
+function closeColumn(state) {
+  columns = columns.filter((s) => s !== state);
+  if (current === state) current = columns[columns.length - 1] || null;
+  show(current);
 }
 
 function refresh() {
   $('#view-chat').classList.toggle('empty', !current);
   $('#title').textContent = current ? current.title : 'New session';
-  $('#usage').textContent = current?.usage || '';
+  for (const s of columns) s.chat.name.textContent = s.title;
+  const percent = current?.window ? Math.round((current.context / current.window) * 100) : null;
+  $('#usage').hidden = percent === null;
+  $('#usage').textContent = `${percent}% context`;
   $('#working').hidden = !current?.running;
+  $('#working-text').textContent = current?.computer ? 'Using your computer…' : 'Working…';
   $('#folder-name').textContent = shortPath(folder);
   $('#folder').title = folder || settings.home;
   $('#worktree').disabled = !!current;
+  input.placeholder = columns.length > 1 && current ? `Message “${current.title.slice(0, 40)}”` : 'Describe a task, or type / for commands';
   renderSidebar();
   refreshPanel();
 }
@@ -66,17 +103,17 @@ const shortPath = (p) => (!p || p === settings.home ? 'Home folder' : p.replace(
 
 function newSession() {
   current = null;
-  for (const s of open.values()) s.chat.el.hidden = true;
+  layoutColumns();
   switchView('chat');
   refresh();
   input.focus();
 }
 
-async function openHistory(item) {
-  const existing = [...open.values()].find((s) => s.id === item.id);
-  if (existing) return show(existing);
+async function openHistory(item, split = false) {
+  const existing = item.state || [...open.values()].find((s) => s.id === item.id);
+  if (existing) return show(existing, split);
   const state = newState(item.cwd, { id: item.id, title: item.title, mode: settings.mode });
-  show(state);
+  show(state, split);
   (await call('history:load', item.file)).forEach((e) => state.chat.replay(e));
   state.chat.stick = true;
   state.chat.scroll();
@@ -85,13 +122,6 @@ async function openHistory(item) {
 async function loadHistory() {
   history = await call('history:list');
   renderSidebar();
-}
-
-function groupName(time) {
-  const start = new Date().setHours(0, 0, 0, 0);
-  if (time >= start) return 'Today';
-  if (time >= start - 86400e3) return 'Yesterday';
-  return time >= start - 6 * 86400e3 ? 'Previous 7 days' : 'Older';
 }
 
 function renderSidebar() {
@@ -103,25 +133,12 @@ function renderSidebar() {
     else items.push({ id: s.id, title: s.title, cwd: s.cwd, updated: s.updated || Date.now(), state: s });
   }
   items.sort((a, b) => b.updated - a.updated);
-  const list = $('#sessions');
-  list.replaceChildren();
-  let group = '';
-  for (const item of items.filter((i) => `${i.title} ${i.cwd}`.toLowerCase().includes(q))) {
-    const name = groupName(item.updated);
-    if (name !== group) list.append(h('div', { class: 'group' }, (group = name)));
-    const state = item.state;
-    list.append(h('div', { class: state && state === current ? 'session active' : 'session' },
-      state?.chat.asks.size ? h('span', { class: 'dot wait', title: 'Waiting for you' }) : state?.running ? h('span', { class: 'dot', title: 'Working' }) : null,
-      h('button', { title: `${item.title}\n${item.cwd}`, onclick: () => (state ? show(state) : openHistory(item)) }, item.title),
-      item.id ? h('button', { class: 'act', title: 'Rename', onclick: () => rename(item) }, '✎') : null,
-      item.file ? h('button', { class: 'act', title: 'Move to trash', onclick: () => remove(item) }, '🗑') : null,
-    ));
-  }
+  Sidebar.render(items.filter((i) => `${i.title} ${i.cwd}`.toLowerCase().includes(q)), current);
 }
 
 function rename(item) {
   const field = h('input', { type: 'text', value: item.title });
-  const row = [...$$('#sessions .session > button:not(.act)')].find((b) => b.title === `${item.title}\n${item.cwd}`);
+  const row = $$('#sessions .session > button[data-id]').find((b) => b.dataset.id === item.id);
   if (!row) return;
   const save = async () => {
     const title = field.value.trim();
@@ -143,8 +160,9 @@ async function remove(item) {
   await call('history:delete', item.file);
   if (item.state) {
     await call('session:stop', { key: item.state.key });
-    item.state.chat.el.remove();
+    item.state.chat.column.remove();
     open.delete(item.state.key);
+    columns = columns.filter((s) => s !== item.state);
     if (current === item.state) newSession();
   }
   await loadHistory();
@@ -184,12 +202,14 @@ async function send(text = input.value.trim(), state = current) {
   state.running = true;
   state.updated = Date.now();
   state.chat.user(content);
+  Cli.prompt(state, full || '[attachment]');
   await call('session:send', { key: state.key, content });
   if (input.value.trim() === text) input.value = '';
   if (files === attachments) attachments = [];
   renderChips();
   autosize();
   show(state);
+  if (settings.showCli && panel !== 'cli') setPanel('cli');
 }
 
 function stop() {
@@ -238,6 +258,12 @@ window.xenon.on('session:message', ({ key, msg }) => {
   const state = open.get(key);
   if (!state) return;
   const chat = state.chat;
+  Cli.message(state, msg);
+  if (msg.type === 'assistant' && !msg.parent_tool_use_id && msg.message.usage) {
+    const u = msg.message.usage;
+    state.context = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.output_tokens || 0);
+  }
+  if (msg.type === 'rate_limit_event' && msg.rate_limit_info?.unifiedWindows) settings.limits = msg.rate_limit_info.unifiedWindows;
   if (msg.type === 'system' && msg.subtype === 'init') {
     state.id = msg.session_id;
     if (msg.cwd) state.cwd = msg.cwd; // differs when a worktree is used
@@ -256,10 +282,17 @@ window.xenon.on('session:message', ({ key, msg }) => {
     chat.live = null;
     chat.clearAsks();
     if (msg.is_error) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
-    if (msg.total_cost_usd) state.usage = `$${msg.total_cost_usd.toFixed(3)}`;
+    state.window = Math.max(state.window, ...Object.values(msg.modelUsage || {}).map((m) => m.contextWindow || 0));
     loadHistory();
     if (state === current) refresh();
   }
+});
+
+window.xenon.on('computer:active', ({ key, active }) => {
+  const state = open.get(key);
+  if (!state || state.computer === active) return;
+  state.computer = active;
+  if (state === current) refresh();
 });
 
 window.xenon.on('session:exit', ({ key, code, detail }) => {
@@ -307,7 +340,8 @@ function setPanel(name, startShell = true) {
   panel = name;
   $('#panel').hidden = !name;
   $('#term').hidden = name !== 'terminal';
-  $('#panel-body').hidden = name === 'terminal';
+  $('#cli').hidden = name !== 'cli';
+  $('#panel-body').hidden = name === 'terminal' || name === 'cli';
   $$('header .tab').forEach((b) => b.classList.toggle('active', b.dataset.panel === name));
   if (name === 'terminal' && startShell) {
     if (!termLive) terminal();
@@ -317,7 +351,8 @@ function setPanel(name, startShell = true) {
 
 async function refreshPanel() {
   const body = $('#panel-body');
-  if (panel === 'changes') {
+  if (panel === 'cli') Cli.show(current);
+  else if (panel === 'changes') {
     const d = await call('project:diff', folder);
     if (panel !== 'changes') return;
     if (!d.repo) body.replaceChildren(h('p', { class: 'dim' }, 'This folder is not a git repository.'));
@@ -360,7 +395,13 @@ function switchView(view) {
 
 async function saveSettings(patch) {
   Object.assign(settings, await call('settings:set', patch));
+  applySettings();
+}
+
+function applySettings() {
   document.documentElement.dataset.theme = settings.theme;
+  $('header .tab[data-panel=cli]').hidden = !settings.showCli;
+  if (!settings.showCli && panel === 'cli') setPanel('');
 }
 
 async function runTask(task) {
@@ -377,6 +418,7 @@ async function pickFolder() {
 }
 
 $('#new-session').addEventListener('click', newSession);
+$('#usage').addEventListener('click', () => switchView('usage'));
 $$('.nav[data-view]').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
 $$('header .tab').forEach((b) => b.addEventListener('click', () => setPanel(panel === b.dataset.panel ? '' : b.dataset.panel)));
 $('#toggle-sidebar').addEventListener('click', () => document.body.classList.toggle('no-sidebar'));
@@ -427,13 +469,14 @@ input.addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.p
 for (const type of ['dragover', 'drop']) {
   document.addEventListener(type, (e) => {
     e.preventDefault();
+    if (!e.dataTransfer.types.includes('Files')) return;
     $('#composer').classList.toggle('drag', type === 'dragover');
     if (type === 'drop') addFiles(e.dataTransfer.files);
   });
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest('#term')) return;
+  if (e.target.closest('#term, #cli, .group-name')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape') { if (!$('#slash').hidden) $('#slash').hidden = true; else stop(); }
   else if (ctrl && e.key === 'n') { e.preventDefault(); newSession(); }
@@ -457,12 +500,14 @@ window.xenon.on('app:task', runTask);
 
 (async () => {
   settings = await call('settings:get');
-  document.documentElement.dataset.theme = settings.theme;
+  Sidebar.init({ settings: () => settings, save: saveSettings, render: renderSidebar, shortPath, rename, remove,
+    open: (item) => openHistory(item), openColumn: (item) => openHistory(item, true) });
+  applySettings();
   $('#mode').value = settings.mode;
   $('#model').value = settings.model;
   $('#effort').value = settings.effort;
   folder = settings.recent[0] || '';
-  Pages.init({ cwd: () => folder, settings: () => settings, save: saveSettings, terminal, runTask });
+  Pages.init({ cwd: () => folder, current: () => current, settings: () => settings, save: saveSettings, terminal, runTask });
   newSession();
   await loadHistory();
 })();

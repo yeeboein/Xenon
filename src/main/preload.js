@@ -1,7 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const EVENTS = ['session:ready', 'session:message', 'session:exit', 'term:data', 'term:exit', 'app:quick', 'app:task'];
+const EVENTS = ['session:ready', 'session:message', 'session:exit', 'term:data', 'term:exit', 'app:quick', 'app:task', 'computer:active'];
 
 contextBridge.exposeInMainWorld('xenon', {
   call: (channel, arg) => ipcRenderer.invoke(channel, arg),

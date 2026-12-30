@@ -4,13 +4,16 @@ class Chat {
   constructor(key, onAnswer) {
     this.key = key;
     this.onAnswer = onAnswer;
-    this.el = h('div', { class: 'transcript', hidden: true });
+    this.el = h('div', { class: 'transcript' });
+    this.name = h('span');
+    this.close = h('button', { class: 'act', title: 'Close column' }, '×');
+    this.column = h('div', { class: 'column', hidden: true }, h('div', { class: 'column-head' }, this.name, this.close), this.el);
     this.tools = new Map();
     this.asks = new Map();
     this.live = null;
     this.stick = true;
     this.el.addEventListener('scroll', () => { this.stick = this.el.scrollHeight - this.el.scrollTop - this.el.clientHeight < 60; });
-    $('#transcripts').append(this.el);
+    $('#transcripts').append(this.column);
   }
 
   add(node) {

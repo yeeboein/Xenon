@@ -1,2 +1,7 @@
 #!/bin/sh
+# On Wayland, run through XWayland so the computer-use border can be placed round
+# the screen. Set XENON_NATIVE_WAYLAND=1 to opt out.
+if [ -n "$WAYLAND_DISPLAY" ] && [ -n "$DISPLAY" ] && [ -z "$XENON_NATIVE_WAYLAND" ]; then
+  set -- --ozone-platform=x11 "$@"
+fi
 exec electron /usr/lib/xenon "$@"

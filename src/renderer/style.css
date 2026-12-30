@@ -229,3 +229,38 @@ details > div { padding: 0 0 8px 12px; }
 #panel { margin: 8px 8px 8px 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 #term, [data-theme="light"] #term { background: #161618; }
 @media (max-width: 1200px) { body:has(#panel:not([hidden])) .tab span { display: none; } }
+
+/* ---------- groups ---------- */
+.list-head { display: flex; align-items: center; margin-top: 6px; }
+.list-head select { flex: 1; appearance: none; background: none; border: 0; padding: 3px 9px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
+.group { display: flex; align-items: center; justify-content: space-between; cursor: default; border-radius: 6px; }
+.group.drop { background: var(--accent-soft); color: var(--text); }
+.group .act { background: none; border: 0; padding: 0 4px; visibility: hidden; }
+.group:hover .act, .group .act:focus-visible { visibility: visible; }
+.popup { position: fixed; z-index: 20; min-width: 190px; max-width: 260px; max-height: 70vh; overflow-y: auto; padding: 5px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 26px #0006; }
+.popup button { display: block; width: 100%; text-align: left; border: 0; padding: 4px 9px; }
+.popup .group { padding: 7px 9px 2px; }
+.group-name { margin: 2px 0; }
+
+/* ---------- columns ---------- */
+#transcripts { display: flex; }
+.column { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.column .transcript { position: static; flex: 1; min-height: 0; }
+.column-head { display: none; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; font-size: 12px; color: var(--dim); border-bottom: 1px solid var(--line); }
+.column-head span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.column-head .act { background: none; border: 0; padding: 0 5px; }
+.split .column + .column { border-left: 1px solid var(--line); }
+.split .column-head { display: flex; }
+.split .column.focused .column-head { color: var(--text); box-shadow: inset 0 2px var(--accent); }
+.split .transcript { padding: 12px 16px 20px; }
+
+/* ---------- usage and CLI view ---------- */
+#usage { border: 0; font-size: 12px; color: var(--dim); }
+.meter { margin-bottom: 12px; }
+.meter-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.meter small, .breakdown small { color: var(--dim); }
+.track { height: 6px; border-radius: 4px; background: var(--soft); overflow: hidden; }
+.fill { height: 100%; background: var(--accent); }
+.fill.high { background: var(--bad); }
+.breakdown > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+#cli { flex: 1; min-height: 0; padding: 8px; background: #161618; }

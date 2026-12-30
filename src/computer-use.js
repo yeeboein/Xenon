@@ -91,6 +91,10 @@ const TOOLS = [
 ];
 
 async function call(name, a = {}) {
+  // Tell the app the screen is in use, so it can draw its border.
+  if (process.env.XENON_ACTIVITY) {
+    try { fs.writeFileSync(process.env.XENON_ACTIVITY, String(Date.now())); } catch { /* cosmetic only */ }
+  }
   if (name === 'screenshot') return [{ type: 'image', data: await screenshot(), mimeType: 'image/png' }];
   if (name === 'move') await moveTo(a.x, a.y);
   else if (name === 'click') {

@@ -83,4 +83,36 @@ async function loadTranscript(file) {
   return messages;
 }
 
-module.exports = { listSessions, loadTranscript, checkTranscript, configDir, textOf };
+/** Tokens per local day across all saved sessions, newest last. */
+async function usageStats(days) {
+  const since = new Date().setHours(0, 0, 0, 0) - (days - 1) * 86400e3;
+  const seen = new Set();
+  const byDay = new Map();
+  let dirs = [];
+  try { dirs = fs.readdirSync(projectsDir(), { withFileTypes: true }).filter((d) => d.isDirectory()); } catch { /* no history */ }
+  for (const d of dirs) {
+    const dir = path.join(projectsDir(), d.name);
+    for (const name of fs.readdirSync(dir)) {
+      const file = path.join(dir, name);
+      try {
+        if (!name.endsWith('.jsonl') || fs.statSync(file).mtimeMs < since) continue;
+        await eachEntry(file, (e) => {
+          const u = e.type === 'assistant' && e.message && e.message.usage;
+          const at = Date.parse(e.timestamp);
+          // One reply is written as several entries sharing an id.
+          if (!u || !(at >= since) || seen.has(e.message.id)) return;
+          seen.add(e.message.id);
+          const day = new Date(at).setHours(0, 0, 0, 0);
+          const row = byDay.get(day) || { day, input: 0, output: 0, cached: 0 };
+          row.input += (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+          row.output += u.output_tokens || 0;
+          row.cached += u.cache_read_input_tokens || 0;
+          byDay.set(day, row);
+        });
+      } catch { /* unreadable transcript */ }
+    }
+  }
+  return [...byDay.values()].sort((a, b) => a.day - b.day);
+}
+
+module.exports = { usageStats, listSessions, loadTranscript, checkTranscript, configDir, textOf };

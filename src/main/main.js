@@ -8,6 +8,7 @@ const { Session } = require('./session');
 const history = require('./history');
 const ext = require('./extensions');
 const { isDue } = require('./schedule');
+const { createRim } = require('./rim');
 
 const ROOT = path.join(__dirname, '..', '..');
 const ICON = path.join(ROOT, 'assets', 'xenon.png');
@@ -21,7 +22,7 @@ const terms = new Map();
 const allowedRoots = new Set();
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-const DEFAULTS = { theme: 'dark', bin: 'claude', model: '', effort: '', mode: 'default', allowBypass: false, computerUse: false, closeToTray: true, recent: [], titles: {}, tasks: [] };
+const DEFAULTS = { theme: 'dark', bin: 'claude', model: '', effort: '', mode: 'default', allowBypass: false, showCli: false, groupBy: 'date', groups: [], sessionGroup: {}, limits: null, computerUse: false, closeToTray: true, recent: [], titles: {}, tasks: [] };
 let settings = { ...DEFAULTS };
 
 // Apps started from a launcher often miss the per-user bin folders.
@@ -64,21 +65,50 @@ function notify(title, body) {
   n.show();
 }
 
+const activityDir = () => path.join(app.getPath('userData'), 'activity');
+// Window positions are ignored on native Wayland, so the rim needs X11 or XWayland.
+const rimSupported = () => !process.env.WAYLAND_DISPLAY || app.commandLine.getSwitchValue('ozone-platform') === 'x11';
+let rim = null;
+
+function interrupt(keys) {
+  for (const key of keys) {
+    sessions.get(key)?.control({ subtype: 'interrupt' }).catch(() => {});
+    rim.hide(key);
+  }
+}
+
+/** The computer-use server touches a file named after the session on every action. */
+function watchActivity() {
+  fs.mkdirSync(activityDir(), { recursive: true });
+  fs.watch(activityDir(), (_event, key) => {
+    if (!sessions.has(key)) return;
+    emit('computer:active', { key, active: true });
+    if (rimSupported()) rim.show(key);
+    else notify('Xenon', 'Xenon is using your computer.');
+  });
+}
+
+function released(key) {
+  rim?.hide(key);
+  emit('computer:active', { key, active: false });
+}
+
 function startSession({ key, cwd, mode, model, effort, resume, worktree }) {
   if (sessions.has(key)) sessions.get(key).kill();
   const mcpConfig = settings.computerUse
-    ? { mcpServers: { computer: { command: process.execPath, args: [unpacked(path.join(ROOT, 'src', 'computer-use.js'))], env: { ELECTRON_RUN_AS_NODE: '1' } } } }
+    ? { mcpServers: { computer: { command: process.execPath, args: [unpacked(path.join(ROOT, 'src', 'computer-use.js'))], env: { ELECTRON_RUN_AS_NODE: '1', XENON_ACTIVITY: path.join(activityDir(), path.basename(key)) } } } }
     : null;
   const s = new Session({ bin: settings.bin, cwd: checkDir(cwd), mode, model, effort, resume, worktree, allowBypass: settings.allowBypass, mcpConfig });
   sessions.set(key, s);
   s.on('ready', (info) => emit('session:ready', { key, info }));
   s.on('message', (msg) => {
     emit('session:message', { key, msg });
-    if (msg.type === 'result') notify('Xenon', 'Your task has finished.');
+    if (msg.type === 'result') { released(key); notify('Xenon', 'Your task has finished.'); }
+    if (msg.type === 'rate_limit_event' && msg.rate_limit_info?.unifiedWindows) saveSettings({ limits: msg.rate_limit_info.unifiedWindows });
     if (msg.type === 'control_request') notify('Xenon needs you', 'A permission request is waiting.');
   });
   s.on('exit', (info) => {
-    if (sessions.get(key) === s) sessions.delete(key);
+    if (sessions.get(key) === s) { sessions.delete(key); released(key); }
     emit('session:exit', { key, ...info });
   });
 }
@@ -136,10 +166,22 @@ const handlers = {
   'session:send': ({ key, content }) => sessions.get(key)?.send(content),
   'session:respond': ({ key, requestId, response }) => sessions.get(key)?.respond(requestId, response),
   'session:control': ({ key, request }) => {
-    if (!['interrupt', 'set_permission_mode', 'set_model'].includes(request.subtype)) throw new Error('bad request');
+    if (!['interrupt', 'set_permission_mode', 'set_model', 'get_context_usage', 'get_usage'].includes(request.subtype)) throw new Error('bad request');
     return sessions.get(key)?.control(request);
   },
   'session:stop': ({ key }) => sessions.get(key)?.kill(),
+  // Asking for usage sends no prompt, so a throwaway process costs nothing.
+  'usage:plan': async () => {
+    const s = new Session({ bin: settings.bin, cwd: os.homedir() });
+    const timer = setTimeout(() => s.kill(), 30000);
+    try {
+      return await s.control({ subtype: 'get_usage' });
+    } finally {
+      clearTimeout(timer);
+      s.kill();
+    }
+  },
+  'usage:history': () => history.usageStats(30),
   'history:list': async () => {
     const list = await history.listSessions();
     list.forEach((s) => { trust(s.cwd); if (settings.titles[s.id]) s.title = settings.titles[s.id]; });
@@ -214,7 +256,11 @@ function createWindow() {
   win.on('close', (e) => {
     if (!quitting && settings.closeToTray && tray) { e.preventDefault(); win.hide(); }
   });
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => {
+    win = null;
+    // Rim windows must not keep the app alive on their own.
+    if (!settings.closeToTray || !tray) app.quit();
+  });
 }
 
 function quickEntry() {
@@ -247,6 +293,8 @@ else {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
     ]));
+    rim = createRim(interrupt);
+    watchActivity();
     createWindow();
     try {
       tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 22, height: 22 }));

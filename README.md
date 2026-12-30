@@ -36,12 +36,18 @@ npm install && npm start
 - Plugins and marketplaces, local and remote MCP servers, skills, instructions
 - Computer use: screenshots, mouse and keyboard
 - Cloud sessions (start or teleport) in the built-in terminal
+- Session groups (by date, project, status or your own) and side-by-side columns
+- Usage page: plan limits, context window, estimated cost and token history
+- Optional live command line view while a task runs
 - Scheduled tasks, tray icon, notifications, `Ctrl+Alt+Space` quick entry
 - Dark and light themes
 
 ## Computer use
 
-Turn it on in **Settings**, then start a new session.
+Turn it on in **Settings**, then start a new session. While the computer is being
+used, a blue border surrounds each screen with a **Stop** button
+(`Ctrl+Alt+Esc` also works). On Wayland the launcher runs Xenon through XWayland
+so the border can be placed; without XWayland you get a notification instead.
 
 | Desktop | Packages |
 | --- | --- |

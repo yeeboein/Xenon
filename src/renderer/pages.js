@@ -135,7 +135,8 @@ const Pages = (() => {
     const bin = h('input', { type: 'text', value: s.bin, onchange: (e) => ctx.save({ bin: e.target.value.trim() || 'claude' }) });
     root.append(title('Settings'),
       row('Theme', 'Appearance of the app.', theme),
-      row('Computer use', 'Let sessions see your screen and control mouse and keyboard. Each action still follows the permission mode. Applies to new sessions.', toggle('computerUse')),
+      row('Computer use', 'Let sessions see your screen and control mouse and keyboard. A blue border shows while it happens; Ctrl+Alt+Esc stops it. Each action still follows the permission mode. Applies to new sessions.', toggle('computerUse')),
+      row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
       row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
       row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
       row('CLI command', 'Name or full path of the command line tool.', bin),
@@ -145,7 +146,7 @@ const Pages = (() => {
     );
   }
 
-  const views = { customize, cloud, scheduled, settings };
+  const views = { customize, cloud, scheduled, settings, usage: (root) => Usage.page(root, ctx) };
   function render(view) {
     const root = $(`#view-${view}`);
     if (!views[view] || root.hidden) return;

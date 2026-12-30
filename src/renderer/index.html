@@ -16,7 +16,17 @@
   <button class="nav" data-view="cloud"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-8 6 6 0 0 0-11.6 1.5A3.3 3.3 0 0 0 7 18z"/></svg>Cloud</button>
   <button class="nav" data-view="scheduled"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></svg>Scheduled</button>
   <input id="search" type="search" placeholder="Search sessions">
+  <div class="list-head">
+    <select id="group-by" title="Group sessions by">
+      <option value="date">By date</option>
+      <option value="project">By project</option>
+      <option value="status">By status</option>
+      <option value="group">My groups</option>
+    </select>
+    <button class="icon" id="new-group" title="New group">＋</button>
+  </div>
   <div id="sessions"></div>
+  <button class="nav" data-view="usage"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg>Usage</button>
   <button class="nav" data-view="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M17 8h3M4 16h3M11 16h9M15 5.5v5M9 13.5v5"/></svg>Settings</button>
 </aside>
 
@@ -24,7 +34,8 @@
   <header>
     <button class="icon" id="toggle-sidebar" title="Toggle sidebar (Ctrl+B)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
     <div id="title">New session</div>
-    <span id="usage"></span>
+    <button id="usage" title="Context used. Click for details." hidden></button>
+    <button class="tab" data-panel="cli" title="Live command line view" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 9l3 3-3 3M13 15h4"/></svg><span>CLI</span></button>
     <button class="tab" data-panel="changes" title="Changes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v9M7.5 8.5h9M7.5 19h9"/></svg><span>Changes</span></button>
     <button class="tab" data-panel="files" title="Files"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg><span>Files</span></button>
     <button class="tab" data-panel="terminal" title="Terminal (Ctrl+`)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7l5 5-5 5M12 18h7"/></svg><span>Terminal</span></button>
@@ -36,7 +47,7 @@
     </div>
     <div id="transcripts"></div>
     <div id="composer-wrap">
-      <div id="working" hidden><img src="mascot.svg" alt=""><span>Working…</span><span class="hint">Esc to stop</span></div>
+      <div id="working" hidden><img src="mascot.svg" alt=""><span id="working-text">Working…</span><span class="hint">Esc to stop</span></div>
       <div class="context">
         <button class="pill" id="folder"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span id="folder-name">Home folder</span></button>
         <label class="pill"><input type="checkbox" id="worktree"> Worktree</label>
@@ -79,12 +90,14 @@
   <section id="view-customize" class="view page" hidden></section>
   <section id="view-cloud" class="view page" hidden></section>
   <section id="view-scheduled" class="view page" hidden></section>
+  <section id="view-usage" class="view page" hidden></section>
   <section id="view-settings" class="view page" hidden></section>
 </main>
 
 <aside id="panel" hidden>
   <div id="panel-body"></div>
   <div id="term" hidden></div>
+  <div id="cli" hidden></div>
 </aside>
 
 <div id="toast" hidden></div>
@@ -96,6 +109,9 @@
 <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
 <script src="util.js"></script>
 <script src="chat.js"></script>
+<script src="sidebar.js"></script>
+<script src="cli.js"></script>
+<script src="usage.js"></script>
 <script src="pages.js"></script>
 <script src="app.js"></script>
 </body>
