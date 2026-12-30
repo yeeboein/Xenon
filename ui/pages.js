@@ -5,7 +5,7 @@ const Pages = (() => {
   let ctx;
 
   const title = (text) => h('h2', {}, text);
-  const card = (name, detail, ...actions) => h('div', { class: 'card' }, h('div', {}, h('b', {}, name), h('small', {}, detail || '')), actions);
+  const card = (name, detail, ...actions) => h('div', { class: 'card' }, h('div', {}, h('b', {}, name), h('small', {}, detail || '')), actions.flat(Infinity));
   const button = (label, fn, cls) => h('button', {
     class: cls,
     onclick: async (e) => {
@@ -16,32 +16,51 @@ const Pages = (() => {
   }, label);
   const report = (r, ok) => toast(r.ok ? ok : (r.err || r.out).trim().slice(0, 600));
 
+  const STORE = 'anthropics/claude-plugins-official';
+  const pluginActions = (cwd, again) => (action, id) => async () => {
+    report(await call('ext:plugin', { action, id, cwd }), `${action}: ${id}. New sessions will pick this up.`);
+    render(again);
+  };
+  const installedCards = (list, act) => list.filter((p) => !/@builtin$/.test(p.id)).map((p) => card(p.id, `${p.scope || ''} ${p.version === 'unknown' ? '' : p.version || ''}`,
+    button(p.enabled ? 'Disable' : 'Enable', act(p.enabled ? 'disable' : 'enable', p.id)),
+    /@synced$/.test(p.id) ? null : [button('Update', act('update', p.id)), button('Remove', act('uninstall', p.id), 'danger')]));
+
   async function plugins(body) {
-    body.append(h('p', { class: 'dim' }, 'Loading…'));
+    body.append(h('p', { class: 'dim' }, 'Loading the plugin store…'));
     const cwd = ctx.cwd();
-    const data = await call('ext:plugins', cwd);
-    const act = (action, id) => async () => { report(await call('ext:plugin', { action, id, cwd }), `${action}: ${id}. New sessions will pick this up.`); render('customize'); };
+    let data = await call('ext:plugins', cwd);
+    if (!data.error && !data.marketplaces.some((m) => m.name === 'claude-plugins-official')) {
+      await call('ext:market', { action: 'add', value: STORE, cwd });
+      data = await call('ext:plugins', cwd);
+    }
+    const act = pluginActions(cwd, 'customize');
     const market = h('input', { type: 'text', placeholder: 'owner/repo, git URL or local path' });
-    const filter = h('input', { type: 'text', placeholder: 'Filter available plugins' });
-    const list = h('div');
+    const filter = h('input', { type: 'search', class: 'wide', placeholder: `Search ${data.available.length} plugins` });
+    const list = h('div', { class: 'store' });
+    const more = h('button', {}, 'Show more');
+    let count = 40;
+    const ranked = [...data.available].sort((a, b) => (b.installCount || 0) - (a.installCount || 0));
     const fill = () => {
       const q = filter.value.toLowerCase();
-      list.replaceChildren(...data.available.filter((p) => `${p.pluginId || p.name} ${p.description}`.toLowerCase().includes(q)).slice(0, 60)
-        .map((p) => card(p.name, p.description, button('Install', act('install', p.pluginId || p.name), 'primary'))));
+      const found = ranked.filter((p) => `${p.name} ${p.description}`.toLowerCase().includes(q));
+      list.replaceChildren(...found.slice(0, count).map((p) => card(p.name,
+        `${p.description || ''}${p.installCount ? ` · ${p.installCount.toLocaleString()} installs` : ''}`,
+        button('Install', act('install', p.pluginId || p.name), 'primary'))));
+      more.hidden = found.length <= count;
     };
-    filter.addEventListener('input', fill);
+    filter.addEventListener('input', () => { count = 40; fill(); });
+    more.addEventListener('click', () => { count += 60; fill(); });
     fill();
+    const installed = installedCards(data.installed, act);
     body.replaceChildren(
       data.error ? h('p', { class: 'note error' }, data.error) : '',
       h('h3', {}, 'Installed'),
-      ...(data.installed.length ? data.installed.map((p) => card(p.id, `${p.scope || ''} ${p.version === 'unknown' ? '' : p.version || ''}`,
-        button(p.enabled ? 'Disable' : 'Enable', act(p.enabled ? 'disable' : 'enable', p.id)),
-        /@(builtin|synced)$/.test(p.id) ? null : [button('Update', act('update', p.id)), button('Remove', act('uninstall', p.id), 'danger')])) : [h('p', { class: 'dim' }, 'Nothing installed yet.')]),
+      ...(installed.length ? installed : [h('p', { class: 'dim' }, 'Nothing installed yet. You can also ask in a chat: “make me a plugin that … and add it to Xenon”.')]),
+      h('h3', {}, 'Store'), filter, list, more,
       h('h3', {}, 'Marketplaces'),
       ...data.marketplaces.map((m) => card(m.name, m.repo || m.url || m.path || m.source,
         button('Remove', async () => { report(await call('ext:market', { action: 'remove', value: m.name, cwd }), 'Removed'); render('customize'); }, 'danger'))),
       h('div', { class: 'form' }, market, button('Add marketplace', async () => { report(await call('ext:market', { action: 'add', value: market.value, cwd }), 'Marketplace added'); render('customize'); })),
-      h('h3', {}, 'Available'), h('div', { class: 'form' }, filter), list,
     );
   }
 
@@ -133,9 +152,24 @@ const Pages = (() => {
     const theme = h('select', { onchange: (e) => ctx.save({ theme: e.target.value }) }, h('option', { value: 'dark' }, 'Dark'), h('option', { value: 'light' }, 'Light'));
     theme.value = s.theme;
     const bin = h('input', { type: 'text', value: s.bin, onchange: (e) => ctx.save({ bin: e.target.value.trim() || 'claude' }) });
+    const who = Shell.account;
+    const nameField = h('input', { type: 'text', value: s.displayName, placeholder: who?.name || 'Your name', onchange: async (e) => { await ctx.save({ displayName: e.target.value.trim().slice(0, 40) }); await Shell.loadAccount(); } });
+    const pluginList = h('div', {}, h('p', { class: 'dim' }, 'Loading…'));
+    const loadPlugins = async () => {
+      const data = await call('ext:plugins', ctx.cwd());
+      const cards = installedCards(data.installed, pluginActions(ctx.cwd(), 'settings'));
+      pluginList.replaceChildren(...(cards.length ? cards : [h('p', { class: 'dim' }, 'No plugins yet. Ask in a chat to make one, or visit the store.')]));
+    };
+    loadPlugins().catch((e) => pluginList.replaceChildren(h('p', { class: 'note error' }, String(e))));
     root.append(title('Settings'),
+      row('Account', who?.loggedIn ? `Signed in${who.email ? ` as ${who.email}` : ''}` : 'Not signed in',
+        who?.loggedIn ? button('Sign out', Shell.logout) : button('Log in', Shell.showLogin, 'primary')),
+      row('Your name', 'Shown at the bottom of the sidebar.', nameField),
+      row('Profile picture', 'Uses your system or GitHub picture unless you choose one.',
+        button('Choose…', async () => { try { await call('profile:picture'); } catch (e) { toast(String(e)); } await ctx.save({}); await Shell.loadAccount(); })),
       row('Theme', 'Appearance of the app.', theme),
       row('Computer use', 'Let sessions see your screen and control mouse and keyboard. A blue border shows while it happens; Ctrl+Alt+Esc stops it. Each action still follows the permission mode. Applies to new sessions.', toggle('computerUse')),
+      row('Test the computer-use border', 'Shows the border round your screen for five seconds.', button('Test', () => call('rim:test'))),
       row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
       row('Allow bypass permissions mode', 'Lets you pick a mode that runs every action without asking. Applies to new sessions.', toggle('allowBypass')),
       row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),
@@ -150,8 +184,8 @@ const Pages = (() => {
         h('input', { type: 'text', value: s.allowApps, placeholder: 'any', onchange: (e) => ctx.save({ allowApps: e.target.value }) })),
       row('Record computer use for replay', 'Screenshots and typed text are kept on this computer for a week.', toggle('recordReplay')),
       row('CLI command', 'Name or full path of the command line tool.', bin),
-      row('Account', 'Sign in from the terminal panel.', button('Sign in', () => ctx.terminal('login'))),
       row('Full terminal interface', 'For any command the graphical view does not cover.', button('Open', () => ctx.terminal('cli'))),
+      h('h3', {}, 'Plugins'), pluginList, h('div', { class: 'form' }, button('Open the plugin store', openStore)),
       h('h3', {}, 'Saved prompts'),
       ...(s.prompts.length ? s.prompts.map((p) => card(p.name, p.text.slice(0, 160), button('Delete', async () => { await ctx.save({ prompts: s.prompts.filter((x) => x.id !== p.id) }); render('settings'); }, 'danger')))
         : [h('p', { class: 'dim' }, 'Type a message, press Ctrl+K and choose “Save message box as a prompt”.')]),
@@ -172,5 +206,10 @@ const Pages = (() => {
     views[view](root);
   }
 
-  return { init: (c) => { ctx = c; }, render };
+  function openStore() {
+    tab = 'plugins';
+    switchView('customize');
+  }
+
+  return { init: (c) => { ctx = c; }, render, openStore };
 })();

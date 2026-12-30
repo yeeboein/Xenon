@@ -162,3 +162,33 @@ mod tests {
         assert!(icon.chunks(4).any(|p| p == [1, 2, 3, 255]));
     }
 }
+
+/// Whether a tool call drives the screen, mouse or keyboard. Assistants sometimes
+/// do this from a shell instead of the computer-use tools, and it must still show.
+pub fn uses_computer(tool: &str, input: &Value) -> bool {
+    let lower = tool.to_lowercase();
+    if lower.starts_with("mcp__") && lower.split("__").nth(1).is_some_and(|server| server.contains("computer")) { return true; }
+    if tool != "Bash" { return false; }
+    const DRIVERS: [&str; 10] = ["xdotool", "ydotool", "wtype", "kdotool", "dotool", "spectacle", "grim", "maim", "scrot", "gnome-screenshot"];
+    input["command"].as_str().unwrap_or("").split([';', '|', '&', '\n', '(', ')', '`']).any(|part| {
+        // The program being run: skip wrappers and VAR=value assignments.
+        part.split_whitespace()
+            .find(|w| !w.contains('=') && !matches!(*w, "sudo" | "env" | "nohup" | "timeout" | "exec" | "then" | "do") && w.parse::<f64>().is_err())
+            .is_some_and(|w| DRIVERS.contains(&w.rsplit('/').next().unwrap_or(w)))
+    })
+}
+
+#[cfg(test)]
+mod computer_tests {
+    use super::*;
+
+    #[test]
+    fn spots_computer_control() {
+        let bash = |c: &str| uses_computer("Bash", &json!({ "command": c }));
+        for yes in ["xdotool click 1", "sleep 1 && spectacle -b -n -o /tmp/a.png", "DISPLAY=:0 /usr/bin/ydotool type hi", "timeout 5 grim a.png"] { assert!(bash(yes), "{yes}"); }
+        for no in ["which xdotool", "sudo pacman -S maim", "grep spectacle notes.txt", "ls"] { assert!(!bash(no), "{no}"); }
+        assert!(uses_computer("mcp__computer__screenshot", &Value::Null));
+        assert!(uses_computer("mcp__computer-use__click", &Value::Null));
+        assert!(!uses_computer("mcp__github__search", &Value::Null));
+    }
+}

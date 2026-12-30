@@ -93,10 +93,9 @@ function refresh() {
   $('#working').hidden = !current?.running;
   renderChips();
   $('#working-text').textContent = current?.computer ? 'Using your computer…' : 'Working…';
-  $('#folder-name').textContent = shortPath(folder);
-  $('#folder').title = folder || settings.home;
-  $('#worktree').disabled = !!current;
+    $('#worktree').disabled = !!current;
   input.placeholder = columns.length > 1 && current ? `Message “${current.title.slice(0, 40)}”` : 'Describe a task, or type / for commands';
+  Shell.update();
   renderSidebar();
   refreshPanel();
 }
@@ -198,6 +197,7 @@ function renderChips() {
   const queued = current?.queue || [];
   $('#chips').replaceChildren(
     ...queued.map((q, i) => h('span', { class: 'chip queued', title: q.label }, `⏳ ${q.label.slice(0, 40)}`,
+      current.running ? h('button', { class: 'now', title: 'Hand this to Claude now, without stopping the task', onclick: () => sendNow(current, q) }, 'Send now') : null,
       h('button', { title: 'Remove from queue', onclick: () => { queued.splice(i, 1); renderChips(); } }, '×'))),
     ...(queued.length && !current.running ? [h('button', { class: 'chip', onclick: () => drain(current) }, 'Send queued now')] : []),
     ...attachments.map((a, i) => h('span', { class: 'chip' }, a.name,
@@ -208,6 +208,7 @@ function renderChips() {
 async function send(text = input.value.trim(), state = current, background = false) {
   const files = state === current && !background ? attachments : [];
   if (!text && !files.length) return;
+  if (state === current && !background && await Shell.sendCloud(text)) return;
   const fresh = !state;
   if (!state) state = newState(folder);
   const paths = files.filter((a) => a.path).map((a) => `@"${a.path}"`);
@@ -246,6 +247,19 @@ async function dispatch(state, item) {
     refresh();
     throw e;
   }
+}
+
+/** Give a queued message to the running task. The CLI reads it at its next step. */
+async function sendNow(state, item) {
+  const at = state.queue.indexOf(item);
+  if (at < 0 || !state.alive) return;
+  state.queue.splice(at, 1);
+  renderChips();
+  // No snapshot: this belongs to the turn that is already running.
+  state.chat.user(item.content, {});
+  state.chat.scroll();
+  Cli.prompt(state, item.label);
+  await call('session:send', { key: state.key, content: item.content });
 }
 
 function drain(state) {
@@ -329,6 +343,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
   const state = open.get(key);
   if (!state) return;
   const chat = state.chat;
+  if (!state.running && msg.type === 'stream_event') { state.running = true; refresh(); }
   Cli.message(state, msg);
   Live.message(state, msg);
   if (msg.type === 'assistant' && !msg.parent_tool_use_id && msg.message.usage) {
@@ -351,6 +366,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
   else if (msg.type === 'system' && msg.subtype === 'compact_boundary') chat.note('Conversation compacted');
   else if (msg.type === 'result') {
     state.running = false;
+    Shell.refreshBranch();
     chat.live = null;
     chat.clearAsks();
     if (msg.is_error) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
@@ -366,6 +382,8 @@ window.xenon.on('computer:active', ({ key, active }) => {
   const state = open.get(key);
   if (!state || state.computer === active) return;
   state.computer = active;
+  // A frame inside the window too, whatever the desktop does with the screen border.
+  document.body.classList.toggle('rim', [...open.values()].some((s) => s.computer));
   if (state === current) refresh();
 });
 
@@ -407,8 +425,9 @@ async function terminal(kind = 'shell', value = '') {
   await call('term:resize', { id: termId, rows: term.rows, cols: term.cols });
   term.focus();
 }
-window.xenon.on('term:data', ({ data }) => term?.write(data));
-window.xenon.on('term:exit', ({ code }) => { termLive = false; term?.write(`\r\n[exited ${code}]\r\n`); });
+window.xenon.on('term:data', ({ id, data }) => { if (id === termId) term?.write(data); else Shell.loginData(data); });
+window.xenon.on('term:exit', ({ id, code }) => {
+  if (id !== termId) return; termLive = false; term?.write(`\r\n[exited ${code}]\r\n`); });
 
 function setPanel(name, startShell = true) {
   panel = name;
@@ -499,14 +518,6 @@ async function runTask(task) {
   await send(task.prompt, state);
 }
 
-async function pickFolder() {
-  const dir = await call('folder:pick');
-  if (!dir) return;
-  if (current && current.cwd !== dir) newSession();
-  folder = dir;
-  refresh();
-}
-
 $('#new-session').addEventListener('click', newSession);
 $('#palette-button').addEventListener('click', Palette.toggle);
 $('#usage').addEventListener('click', () => switchView('usage'));
@@ -516,7 +527,6 @@ $$('.nav[data-view]').forEach((b) => b.addEventListener('click', () => switchVie
 $$('header .tab').forEach((b) => b.addEventListener('click', () => setPanel(panel === b.dataset.panel ? '' : b.dataset.panel)));
 $('#toggle-sidebar').addEventListener('click', () => document.body.classList.toggle('no-sidebar'));
 $('#search').addEventListener('input', renderSidebar);
-$('#folder').addEventListener('click', pickFolder);
 $('#send').addEventListener('click', () => send());
 $('#attach').addEventListener('click', async () => {
   (await call('files:pick')).forEach((path) => attachments.push({ name: path.split('/').pop(), path }));
@@ -569,7 +579,7 @@ for (const type of ['dragover', 'drop']) {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (e.target.closest('#term, #cli, .group-name')) return;
+  if (e.target.closest('#term, #cli, .group-name, #login')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   if (Live.open) { if (e.key === 'Escape') Live.close(); return; }
   if (e.key === 'Escape') { if (!$('#slash').hidden) $('#slash').hidden = true; else stop(); }
@@ -613,6 +623,7 @@ window.xenon.on('notify:answer', ({ key, requestId, allow }) => {
   $('#effort').value = settings.effort;
   folder = settings.recent[0] || '';
   Pages.init({ cwd: () => folder, current: () => current, settings: () => settings, save: saveSettings, terminal, runTask });
+  Shell.init();
   newSession();
   await loadHistory();
   await call('app:ready');

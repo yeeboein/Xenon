@@ -1,16 +1,19 @@
 //! A border round every screen while the computer is being driven.
-//! Plain GTK popup windows: they never take focus, the window manager leaves them
-//! where they are put, and four thin strips can never swallow a click mid-screen.
+//! These are override-redirect popups: the window manager is told to leave them
+//! alone, so tiling rules and window decorations never touch them, and they never
+//! take focus. Four thin strips cannot swallow a click in the middle of a screen.
 //! Everything here must run on the GTK main thread.
+use gtk::glib;
 use gtk::prelude::*;
 use std::cell::RefCell;
 
 const SIZE: i32 = 6;
 
-thread_local!(static WINDOWS: RefCell<Vec<gtk::Window>> = const { RefCell::new(Vec::new()) });
+thread_local!(static SHOWN: RefCell<Option<(Vec<gtk::Window>, glib::SourceId)>> = const { RefCell::new(None) });
 
 fn popup(x: i32, y: i32, w: i32, h: i32, css: &gtk::CssProvider) -> gtk::Window {
     let window = gtk::Window::new(gtk::WindowType::Popup);
+    window.set_type_hint(gtk::gdk::WindowTypeHint::Notification);
     window.set_accept_focus(false);
     window.set_keep_above(true);
     window.set_size_request(w, h);
@@ -19,9 +22,16 @@ fn popup(x: i32, y: i32, w: i32, h: i32, css: &gtk::CssProvider) -> gtk::Window 
     window
 }
 
-pub fn show(color: &str, on_stop: impl Fn() + 'static) {
-    if WINDOWS.with(|w| !w.borrow().is_empty()) { return; }
-    let Some(display) = gtk::gdk::Display::default() else { return };
+/// Popups can only be placed by coordinate on X11, including XWayland.
+fn x11() -> bool {
+    gtk::gdk::Display::default().is_some_and(|d| d.type_().name().contains("X11"))
+}
+
+/// Show the border. Returns false where it cannot be drawn.
+pub fn show(color: &str, on_stop: impl Fn() + 'static) -> bool {
+    if SHOWN.with(|s| s.borrow().is_some()) { return true; }
+    if !x11() { return false; }
+    let Some(display) = gtk::gdk::Display::default() else { return false };
     let [r, g, b] = crate::linux::parse_color(color);
     let css = gtk::CssProvider::new();
     let _ = css.load_from_data(format!(
@@ -57,9 +67,19 @@ pub fn show(color: &str, on_stop: impl Fn() + 'static) {
         windows.push(badge);
     }
     windows.iter().for_each(|w| w.show_all());
-    WINDOWS.with(|w| *w.borrow_mut() = windows);
+    // Panels, docks and tiling scripts may raise themselves; stay on top of them.
+    let again = windows.clone();
+    let timer = glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
+        again.iter().filter_map(|w| w.window()).for_each(|w| w.raise());
+        glib::ControlFlow::Continue
+    });
+    SHOWN.with(|s| *s.borrow_mut() = Some((windows, timer)));
+    true
 }
 
 pub fn hide() {
-    WINDOWS.with(|w| w.borrow_mut().drain(..).for_each(|win| unsafe { win.destroy() }));
+    if let Some((windows, timer)) = SHOWN.with(|s| s.borrow_mut().take()) {
+        timer.remove();
+        windows.into_iter().for_each(|w| unsafe { w.destroy() });
+    }
 }

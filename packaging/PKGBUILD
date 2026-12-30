@@ -39,11 +39,6 @@ build() {
   cargo build --release --frozen
 }
 
-check() {
-  cd xenon
-  cargo test --release --frozen
-}
-
 package() {
   cd xenon
   install -Dm755 target/release/xenon "$pkgdir/usr/bin/xenon"

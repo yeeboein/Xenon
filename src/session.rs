@@ -24,6 +24,8 @@ pub struct Options {
     pub worktree: bool,
     pub allow_bypass: bool,
     pub mcp_config: Option<Value>,
+    /// Extra instructions added to the system prompt.
+    pub system: String,
 }
 
 fn only(s: &str, extra: &str) -> bool {
@@ -45,6 +47,7 @@ pub fn build_args(o: &Options) -> Vec<String> {
         add(&["--resume-session-at", &o.resume_at, "--fork-session"]);
     }
     if let Some(c) = &o.mcp_config { add(&["--mcp-config", &c.to_string()]); }
+    if !o.system.is_empty() { add(&["--append-system-prompt", &o.system]); }
     a
 }
 

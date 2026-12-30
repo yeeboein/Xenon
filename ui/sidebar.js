@@ -1,5 +1,5 @@
 'use strict';
-// Session list with grouping: by date, project, status or your own groups.
+// Session list, filed into your own groups. Anything not filed is Uncategorised.
 const Sidebar = (() => {
   let ctx;
   let menu = null;
@@ -20,15 +20,6 @@ const Sidebar = (() => {
     menu.style.top = `${Math.min(r.bottom + 4, window.innerHeight - menu.offsetHeight - 8)}px`;
   }
 
-  function dayGroup(time) {
-    const start = new Date().setHours(0, 0, 0, 0);
-    if (time >= start) return 'Today';
-    if (time >= start - 86400e3) return 'Yesterday';
-    return time >= start - 6 * 86400e3 ? 'Previous 7 days' : 'Older';
-  }
-
-  const statusOf = (item) => (item.state?.chat.asks.size ? 'Needs you' : item.state?.running ? 'Working' : 'Done');
-
   /** Split sessions into ordered [{ id, name, items }] sections. */
   function sections(items, settings) {
     const pinned = items.filter((i) => settings.pinned.includes(i.id));
@@ -37,20 +28,10 @@ const Sidebar = (() => {
   }
 
   function grouped(items, settings) {
-    const by = settings.groupBy;
-    if (by === 'group') {
-      const out = settings.groups.map((g) => ({ id: g.id, name: g.name, items: [], custom: g }));
-      const rest = { id: '', name: 'Ungrouped', items: [] };
-      for (const item of items) (out.find((s) => s.id === settings.sessionGroup[item.id]) || rest).items.push(item);
-      return [...out, rest];
-    }
-    const name = by === 'project' ? (i) => ctx.shortPath(i.cwd) : by === 'status' ? statusOf : (i) => dayGroup(i.updated);
-    const map = new Map(by === 'status' ? ['Needs you', 'Working', 'Done'].map((n) => [n, []]) : []);
-    for (const item of items) {
-      if (!map.has(name(item))) map.set(name(item), []);
-      map.get(name(item)).push(item);
-    }
-    return [...map].filter(([, list]) => list.length).map(([n, list]) => ({ id: n, name: n, items: list }));
+    const out = settings.groups.map((g) => ({ id: g.id, name: g.name, collapsed: g.collapsed, custom: g, items: [] }));
+    const rest = { id: '', name: 'Uncategorised', collapsed: settings.uncategorisedCollapsed, items: [] };
+    for (const item of items) (out.find((s) => s.id === settings.sessionGroup[item.id]) || rest).items.push(item);
+    return [...out, rest];
   }
 
   async function assign(id, groupId) {
@@ -73,7 +54,7 @@ const Sidebar = (() => {
       field.remove();
       if (keep && name) {
         const id = crypto.randomUUID();
-        await ctx.save({ groups: [...ctx.settings().groups, { id, name }], groupBy: 'group' });
+        await ctx.save({ groups: [...ctx.settings().groups, { id, name }] });
         if (forSession) await assign(forSession, id);
       }
       ctx.render();
@@ -129,32 +110,32 @@ const Sidebar = (() => {
     list.replaceChildren();
     for (const section of sections(items, settings)) {
       const g = section.custom;
-      const collapsed = g?.collapsed;
+      const pinned = section.id === 'pinned';
       const head = h('div', { class: 'group' },
-        h('span', {}, g ? `${collapsed ? '▸' : '▾'} ${section.name}` : section.name),
+        h('span', {}, pinned ? section.name : `${section.collapsed ? '▸' : '▾'} ${section.name} (${section.items.length})`),
         g ? h('button', { class: 'act', title: 'Delete group (sessions are kept)', onclick: (e) => { e.stopPropagation(); updateGroups(settings.groups.filter((x) => x.id !== g.id)); } }, '×') : null);
-      if (g) head.addEventListener('click', () => updateGroups(settings.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x))));
-      if (settings.groupBy === 'group' && section.id !== 'pinned') {
+      if (!pinned) {
+        head.addEventListener('click', async () => {
+          if (g) return updateGroups(settings.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)));
+          await ctx.save({ uncategorisedCollapsed: !section.collapsed });
+          ctx.render();
+        });
         head.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-session')) { e.preventDefault(); e.stopPropagation(); head.classList.add('drop'); } });
         head.addEventListener('dragleave', () => head.classList.remove('drop'));
         head.addEventListener('drop', (e) => { e.preventDefault(); e.stopPropagation(); assign(e.dataTransfer.getData('text/x-session'), section.id); });
       }
       list.append(head);
-      if (!collapsed) section.items.forEach((item) => list.append(row(item, current)));
+      if (!section.collapsed) section.items.forEach((item) => list.append(row(item, current)));
     }
   }
 
   return {
     init(c) {
       ctx = c;
-      $('#group-by').value = c.settings().groupBy;
-      $('#group-by').addEventListener('change', async (e) => { await c.save({ groupBy: e.target.value }); c.render(); });
       $('#new-group').addEventListener('click', () => newGroup());
     },
-    render(items, current) {
-      $('#group-by').value = ctx.settings().groupBy;
-      render(items, current);
-    },
+    render,
     sections,
+    menu: openMenu,
   };
 })();

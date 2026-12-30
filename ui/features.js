@@ -232,7 +232,7 @@ const Palette = (() => {
     return [
       action('New session', newSession, 'Ctrl+N'),
       current && action('View Claude: watch it work', () => Live.watch(current)),
-      action('Open folder…', pickFolder),
+      action('Open folder…', async () => { const dir = await call('folder:pick'); if (dir) { newSession(); folder = dir; refresh(); } }),
       action('Compare two models', compareDialog),
       action('Grab a screen region', () => call('region:grab'), 'Ctrl+Alt+S'),
       current && action('Export chat as Markdown', () => exportChat(current)),

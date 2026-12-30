@@ -28,9 +28,13 @@ fn is_injected(text: &str) -> bool {
 }
 
 /// Call `f` for each entry until it returns false.
-fn each_entry(file: &Path, mut f: impl FnMut(Value) -> bool) {
+fn each_entry(file: &Path, f: impl FnMut(Value) -> bool) { each_matching(file, |_| true, f) }
+
+/// The same, parsing only the lines `wanted` accepts.
+fn each_matching(file: &Path, wanted: impl Fn(&[u8]) -> bool, mut f: impl FnMut(Value) -> bool) {
     let Ok(handle) = File::open(file) else { return };
     for line in BufReader::new(handle).split(b'\n').map_while(Result::ok) {
+        if !wanted(&line) { continue; }
         if let Ok(v) = serde_json::from_slice(&line) {
             if !f(v) { break; }
         }
@@ -59,7 +63,11 @@ fn summarize(file: &Path, updated: u64) -> Option<Summary> {
         if *t == updated { return hit.clone(); }
     }
     let (mut cwd, mut title, mut first) = (String::new(), String::new(), String::new());
-    each_entry(file, |e| {
+    // Long histories are mostly replies: once the folder and first message are
+    // known, only lines that can carry a title are worth parsing.
+    let known = std::cell::Cell::new(false);
+    let has = |line: &[u8], what: &[u8]| line.windows(what.len()).any(|w| w == what);
+    each_matching(file, |line| !known.get() || has(line, b"-title") || has(line, b"\"summary\""), |e| {
         if cwd.is_empty() { cwd = e["cwd"].as_str().unwrap_or("").to_string(); }
         match e["type"].as_str() {
             Some("custom-title") => if let Some(t) = e["customTitle"].as_str() { title = t.to_string() },
@@ -71,6 +79,7 @@ fn summarize(file: &Path, updated: u64) -> Option<Summary> {
             }
             _ => {}
         }
+        known.set(!cwd.is_empty() && !first.is_empty());
         true
     });
     let label: String = if title.is_empty() { &first } else { &title }.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
@@ -115,6 +124,15 @@ pub fn load(file: &str) -> Result<Vec<Value>, String> {
     let mut messages = Vec::new();
     each_entry(&check_transcript(file)?, |e| {
         let kind = e["type"].as_str().unwrap_or("");
+        // A message sent while a task was running is saved as a queued command.
+        let queued = &e["attachment"];
+        if kind == "attachment" && queued["type"] == "queued_command" && queued["commandMode"] == "prompt" {
+            let content = match &queued["prompt"] { Value::String(t) => json!([{ "type": "text", "text": t }]), other => other.clone() };
+            if !is_injected(&text_of(&content)) {
+                messages.push(json!({ "type": "user", "message": { "role": "user", "content": content }, "uuid": Value::Null }));
+            }
+            return true;
+        }
         if (kind != "user" && kind != "assistant") || e["isMeta"] == true || e["isSidechain"] == true || e["message"].is_null() { return true; }
         if kind == "user" && is_injected(&text_of(&e["message"]["content"])) { return true; }
         messages.push(json!({ "type": kind, "message": e["message"], "uuid": e["uuid"] }));

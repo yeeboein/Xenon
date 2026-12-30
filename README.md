@@ -34,6 +34,12 @@ it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - Chat with streaming replies, thinking, tool activity and diffs
 - **View Claude**: watch it work, with code typed out as it is written, commands
   and their output, and screenshots; replay it afterwards
+- Sign in from the app, and ask it how to do things in Xenon
+- Open a folder or file, clone a GitHub repo or start from scratch; local or cloud;
+  switch branch, model and effort under the message box
+- **Send now** hands a queued message to a task that is still running
+- Plugin store, and plugins you ask it to make for you
+- Your own session groups, and an update button when a new version is out
 - Permission prompts, questions and plan approval as buttons
 - Permission modes, model and effort pickers, slash commands, stop
 - Several sessions at once, history with search, rename and trash

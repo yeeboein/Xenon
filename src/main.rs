@@ -2,6 +2,7 @@
 //! this is everything behind it.
 mod computer;
 mod extensions;
+mod extras;
 mod history;
 mod linux;
 mod project;
@@ -55,8 +56,8 @@ fn defaults() -> Map<String, Value> {
         "theme": "dark", "bin": "claude", "model": "", "effort": "", "mode": "default", "allowBypass": false,
         "computerUse": false, "closeToTray": true, "showCli": false, "accent": "#5b93ff", "warnAt": 80, "holdTasks": true,
         "notifyButtons": true, "pauseOnMouse": true, "allowApps": "", "recordReplay": true, "prompts": [], "pinned": [],
-        "previewUrl": "http://localhost:3000", "groupBy": "date", "groups": [], "sessionGroup": {}, "limits": null,
-        "recent": [], "titles": {}, "tasks": []
+        "previewUrl": "http://localhost:3000", "uncategorisedCollapsed": false, "groups": [], "sessionGroup": {}, "limits": null,
+        "recent": [], "titles": {}, "tasks": [], "displayName": "", "picture": ""
     }).as_object().cloned().unwrap()
 }
 
@@ -103,6 +104,16 @@ impl State {
     }
 }
 
+/// Trust a folder the user chose and list it among the recent ones.
+fn remember(st: &State, dir: &str) {
+    st.trust(dir);
+    let mut recent: Vec<Value> = st.get("recent").as_array().cloned().unwrap_or_default();
+    recent.retain(|d| d != &json!(dir));
+    recent.insert(0, json!(dir));
+    recent.truncate(8);
+    st.set("recent", json!(recent));
+}
+
 // ---------- window and events ----------
 
 fn state(app: &AppHandle) -> tauri::State<'_, State> { app.state::<State>() }
@@ -133,11 +144,6 @@ fn apply_accent(app: &AppHandle) {
 
 // ---------- computer use ----------
 
-// Popup windows cannot be placed on native Wayland, so the border needs X11 or XWayland.
-fn rim_supported() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_none() || std::env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"))
-}
-
 fn interrupt_in_use(app: &AppHandle) {
     let keys: Vec<String> = state(app).in_use.lock().unwrap().iter().cloned().collect();
     for key in keys {
@@ -158,14 +164,21 @@ fn in_use(app: &AppHandle, key: &str) {
         first
     };
     if !first { return; }
-    if !rim_supported() { return notify(app, "Xenon", "Xenon is using your computer."); }
+    // Say so every time, even with Xenon in front: the border may not be possible.
+    linux::notify("Xenon", "Xenon is using your computer. Ctrl+Alt+Esc stops it.");
+    show_rim(app);
+    let _ = app.global_shortcut().on_shortcut(STOP_KEY, |app, _, e| {
+        if e.state == ShortcutState::Pressed { interrupt_in_use(app); }
+    });
+}
+
+fn show_rim(app: &AppHandle) {
     let (handle, color) = (app.clone(), state(app).text("accent"));
     let _ = app.run_on_main_thread(move || {
         let stop = handle.clone();
-        rim::show(&color, move || interrupt_in_use(&stop));
-    });
-    let _ = app.global_shortcut().on_shortcut(STOP_KEY, |app, _, e| {
-        if e.state == ShortcutState::Pressed { interrupt_in_use(app); }
+        if !rim::show(&color, move || interrupt_in_use(&stop)) {
+            emit(&handle, "app:warning", json!("The screen border needs X11 or XWayland, which this session does not offer."));
+        }
     });
 }
 
@@ -201,6 +214,7 @@ fn watch_activity(app: AppHandle) {
     });
 }
 
+fn plugins_dir() -> PathBuf { data_dir().join("plugins") }
 fn replay_dir() -> PathBuf { data_dir().join("replay") }
 fn resume_file(key: &str) -> PathBuf { data_dir().join(format!("resume-{}", file_name(key))) }
 
@@ -267,6 +281,12 @@ fn on_message(app: &AppHandle, key: &str, msg: Value) {
     let kind = msg["type"].as_str().unwrap_or("").to_string();
     if kind == "system" && msg["subtype"] == "init" { st.trust(msg["cwd"].as_str().unwrap_or("")); } // worktrees get their own folder
     emit(app, "session:message", json!({ "key": key, "msg": msg }));
+    if kind == "assistant" {
+        let blocks = msg["message"]["content"].as_array();
+        if blocks.into_iter().flatten().any(|b| b["type"] == "tool_use" && linux::uses_computer(b["name"].as_str().unwrap_or(""), &b["input"])) {
+            in_use(app, key);
+        }
+    }
     match kind.as_str() {
         "result" => {
             released(app, key);
@@ -312,6 +332,7 @@ fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
         worktree: a["worktree"] == true,
         allow_bypass: st.flag("allowBypass"),
         mcp_config,
+        system: extras::guide(&plugins_dir()),
     };
     let (handle, id) = (app.clone(), key.clone());
     // The reader thread must not look this session up before it has been stored.
@@ -357,6 +378,7 @@ fn open_term(app: &AppHandle, a: &Value) -> Result<Value, String> {
         "cloud" if value.starts_with('-') => return Err("Description cannot start with \"-\"".into()),
         "cloud" => [vec![bin, "--cloud".into()], if value.is_empty() { vec![] } else { vec![value] }].concat(),
         "teleport" => vec![bin, "--teleport".into()],
+        "update" => vec!["bash".into(), "-c".into(), extras::update_script()],
         _ => vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())],
     };
     let cwd = st.dir(&get("cwd"))?;
@@ -511,15 +533,17 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "folder:pick" => {
             let Some(dir) = choose(app, gtk::FileChooserAction::SelectFolder, false, None).into_iter().next() else { return Ok(Value::Null) };
             let dir = dir.to_string_lossy().into_owned();
-            st.trust(&dir);
-            let mut recent: Vec<Value> = st.get("recent").as_array().cloned().unwrap_or_default();
-            recent.retain(|d| d != &json!(dir));
-            recent.insert(0, json!(dir));
-            recent.truncate(8);
-            st.set("recent", json!(recent));
+            remember(&st, &dir);
             json!(dir)
         }
-        "files:pick" => json!(choose(app, gtk::FileChooserAction::Open, true, None)),
+        "files:pick" => {
+            let files = choose(app, gtk::FileChooserAction::Open, true, None);
+            // A file opened to work on brings its folder with it.
+            if a["open"] == true {
+                if let Some(parent) = files.first().and_then(|f| f.parent()) { remember(&st, &parent.to_string_lossy()); }
+            }
+            json!(files)
+        }
         // A web view cannot tell the path of a pasted or dropped file, so keep a copy.
         "files:stash" => {
             let bytes = STANDARD.decode(s("data")).map_err(|e| e.to_string())?;
@@ -560,9 +584,59 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         }
         "usage:history" => json!(history::usage_stats(30)),
 
+        "auth:status" => {
+            let mut who = extras::account(&bin(), &data_dir());
+            let (name, picture) = (st.text("displayName"), st.text("picture"));
+            if !name.is_empty() { who["name"] = json!(name); }
+            if let Some(url) = extras::image_url(Path::new(&picture)) { who["avatar"] = json!(url); }
+            who
+        }
+        "auth:logout" => json!(project::run(&bin(), &["auth", "logout"], &home(), &[], None).json()),
+        // Starting a process and asking it what it offers sends no prompt.
+        "models:list" => {
+            let x = Session::start(Options { bin: bin(), cwd: home(), ..Default::default() }, |_| {})?;
+            let info = x.control(json!({ "subtype": "initialize" }));
+            x.kill();
+            info?["models"].clone()
+        }
+        "profile:picture" => {
+            let Some(file) = choose(app, gtk::FileChooserAction::Open, false, None).into_iter().next() else { return Ok(Value::Null) };
+            if extras::image_url(&file).is_none() { return Err("Pick a PNG, JPEG, GIF or WebP under 3 MB".into()); }
+            st.set("picture", json!(file));
+            json!(file)
+        }
+        "project:new" | "project:clone" => {
+            let dir = if channel_name == "project:new" { extras::new_project(&plain())? } else { extras::clone(&plain())? };
+            remember(&st, &dir.to_string_lossy());
+            json!(dir)
+        }
+        "project:recent" => {
+            // Only folders already trusted can be reopened this way.
+            let dir = st.dir(&plain())?.to_string_lossy().into_owned();
+            remember(&st, &dir);
+            json!(dir)
+        }
+        "github:repos" => json!(extras::repos()),
+        "git:branches" => extras::branches(&st.dir(&plain())?),
+        "git:switch" => {
+            extras::switch_branch(&dir("cwd")?, &s("name"))?;
+            Value::Null
+        }
+        // Lets you see whether the border works on your desktop.
+        "rim:test" => {
+            show_rim(app);
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(5));
+                if state(&handle).in_use.lock().unwrap().is_empty() { let _ = handle.run_on_main_thread(rim::hide); }
+            });
+            Value::Null
+        }
+        "update:check" => json!(extras::update_available()),
+
         "history:list" => {
             let titles = st.get("titles");
-            json!(history::list(150).into_iter().map(|mut h| {
+            json!(history::list(usize::MAX).into_iter().map(|mut h| {
                 st.trust(&h.cwd);
                 if let Some(t) = titles[&h.id].as_str() { h.title = t.to_string(); }
                 h.json()
@@ -764,6 +838,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     prune_replays();
+    extras::ensure_marketplace(&plugins_dir());
     watch_activity(handle_.clone());
     schedule(handle_.clone());
     linux::write_status(&linux::status_json(0, 0, st.limit_used()));
@@ -778,7 +853,9 @@ fn main() {
     // On Wayland, run through XWayland so the computer-use border can be placed round
     // the screen. XENON_NATIVE_WAYLAND=1 opts out.
     let set = |v: &str| std::env::var_os(v).is_some();
-    if set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("GDK_BACKEND") && !set("XENON_NATIVE_WAYLAND") {
+    // Some desktops set GDK_BACKEND=wayland for everything; that is overridden too.
+    let on_x11 = std::env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"));
+    if set("WAYLAND_DISPLAY") && set("DISPLAY") && !on_x11 && !set("XENON_NATIVE_WAYLAND") {
         std::env::set_var("GDK_BACKEND", "x11");
         std::env::set_var("XENON_FORCED_X11", "1");
     }
