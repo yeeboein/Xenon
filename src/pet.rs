@@ -4,6 +4,36 @@
 use gtk::gdk;
 use gtk::glib;
 use gtk::prelude::*;
+
+/// A ring shown for a moment where a click is about to land. Runs in its own process.
+pub fn ghost(x: i32, y: i32, color: &str) {
+    const SIZE: i32 = 46;
+    if gtk::init().is_err() { return; }
+    let color = color.parse::<gtk::gdk::RGBA>().unwrap_or_else(|_| gtk::gdk::RGBA::new(0.36, 0.58, 1.0, 1.0));
+    let w = gtk::Window::new(gtk::WindowType::Popup);
+    w.set_app_paintable(true);
+    w.set_size_request(SIZE, SIZE);
+    w.move_(x - SIZE / 2, y - SIZE / 2);
+    // Only the ring itself is part of the window, so it works without a compositor.
+    let ring = cairo::Region::create();
+    let (c, outer, inner) = (SIZE as f64 / 2.0, SIZE as f64 / 2.0, SIZE as f64 / 2.0 - 5.0);
+    for py in 0..SIZE {
+        for px in 0..SIZE {
+            let d = ((px as f64 + 0.5 - c).powi(2) + (py as f64 + 0.5 - c).powi(2)).sqrt();
+            if d <= outer && d >= inner { let _ = ring.union_rectangle(&cairo::RectangleInt::new(px, py, 1, 1)); }
+        }
+    }
+    w.connect_draw(move |_, cr| {
+        cr.set_source_rgb(color.red(), color.green(), color.blue());
+        let _ = cr.paint();
+        gtk::glib::Propagation::Stop
+    });
+    w.show_all();
+    w.shape_combine_region(Some(&ring));
+    w.input_shape_combine_region(Some(&cairo::Region::create()));
+    gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(450), gtk::main_quit);
+    gtk::main();
+}
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

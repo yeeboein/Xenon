@@ -79,6 +79,67 @@ fn target_class(under_pointer: bool) -> Option<String> {
     }).min_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX)).and_then(|c| c["class"].as_str().map(String::from))
 }
 
+/// Words that mean a click may send, spend or destroy something.
+pub fn needs_confirming(target: &str) -> bool {
+    const WORDS: [&str; 16] = ["send", "buy", "pay", "order", "purchase", "checkout", "delete", "remove", "submit", "post", "publish", "transfer", "subscribe", "confirm", "donate", "bid"];
+    target.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w))
+}
+
+/// Ask the person directly, in a dialog the assistant is not allowed to click.
+fn confirm(target: &str) -> Result<(), String> {
+    let question = format!("Claude wants to click “{}”. Allow it?", target.chars().filter(|c| !"<>&".contains(*c)).take(120).collect::<String>());
+    let status = if has("kdialog") { std::process::Command::new("kdialog").args(["--title", "Xenon", "--yesno", &question]).status() }
+        else if has("zenity") { std::process::Command::new("zenity").args(["--question", "--title=Xenon", "--no-markup", &format!("--text={question}")]).status() }
+        else { return Err("This click needs the user's permission and there is no way to ask here. Tell the user what you want to click and let them do it.".into()) };
+    if status.is_ok_and(|s| s.success()) { Ok(()) } else { Err("The user did not allow that click. Stop and ask them what to do.".into()) }
+}
+
+/// Screen rectangles of windows whose title or app matches one of `names`.
+fn hidden_rects(names: &[String]) -> Result<Vec<[i32; 4]>, String> {
+    let mut out = Vec::new();
+    if !wayland() {
+        for name in names {
+            for by in ["--name", "--class"] {
+                let pattern: String = name.chars().flat_map(|c| if c.is_alphanumeric() || c == ' ' { vec![c] } else { vec!['\\', c] }).collect();
+                // No match makes xdotool fail, which is fine.
+                let ids = sh("xdotool", &["search", "--onlyvisible", by, &pattern]).unwrap_or_default();
+                for id in ids.lines().take(20) {
+                    let g = sh("xdotool", &["getwindowgeometry", "--shell", id])?;
+                    let n = |k: &str| g.lines().find_map(|l| l.strip_prefix(k)).and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+                    out.push([n("X="), n("Y="), n("WIDTH="), n("HEIGHT=")]);
+                }
+            }
+        }
+        return Ok(out);
+    }
+    if !has("hyprctl") { return Err("Hiding windows from screenshots works on X11 and Hyprland only".into()); }
+    let v: Value = serde_json::from_str(&sh("hyprctl", &["clients", "-j"])?).map_err(|e| e.to_string())?;
+    for c in v.as_array().into_iter().flatten() {
+        let text = format!("{} {}", c["class"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or("")).to_lowercase();
+        if names.iter().any(|n| text.contains(&n.to_lowercase())) {
+            let n = |k: &str, i: usize| c[k][i].as_i64().unwrap_or(0) as i32;
+            out.push([n("at", 0), n("at", 1), n("size", 0), n("size", 1)]);
+        }
+    }
+    Ok(out)
+}
+
+/// Black out the windows you listed, before the picture is cropped or shrunk.
+fn hide_windows(file: &str, origin: [i32; 2]) -> Result<(), String> {
+    let names: Vec<String> = env("XENON_HIDE_WINDOWS").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    if names.is_empty() { return Ok(()); }
+    let rects = hidden_rects(&names)?;
+    if rects.is_empty() { return Ok(()); }
+    // Refuse rather than show what was meant to be hidden.
+    if !has("magick") { return Err("Install imagemagick to hide windows from screenshots".into()); }
+    let mut args = vec![file.to_string(), "-fill".into(), "black".into()];
+    for [x, y, w, h] in rects {
+        args.extend(["-draw".into(), format!("rectangle {},{} {},{}", x - origin[0], y - origin[1], x - origin[0] + w, y - origin[1] + h)]);
+    }
+    args.push(file.to_string());
+    sh("magick", &args.iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
+}
+
 fn guard_target(under_pointer: bool) -> Result<(), String> {
     let allowed: Vec<String> = env("XENON_ALLOW_APPS").to_lowercase().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     match refusal(&target_class(under_pointer).unwrap_or_default(), &allowed) {
@@ -152,6 +213,7 @@ impl Server {
             else if has("spectacle") { sh("spectacle", &["-b", "-n", "-f", "-o", &file])?; }
             else if has("gnome-screenshot") { sh("gnome-screenshot", &["-f", &file])?; }
             else { return Err("No screenshot tool. Install maim (X11) or grim (Wayland).".to_string()); }
+            hide_windows(&file, only.filter(|_| cropped).map(|[x, y, ..]| [x, y]).unwrap_or_default())?;
             if let (Some([x, y, w, h]), false) = (only, cropped) {
                 // Refuse rather than show the other screens.
                 if !has("magick") { return Err("Install imagemagick to capture a single screen".to_string()); }
@@ -184,6 +246,19 @@ impl Server {
         let (x, y) = (at(self.px(&a["x"])?, ox)?, at(self.px(&a["y"])?, oy)?);
         if wayland() { sh("ydotool", &["mousemove", "--absolute", "-x", &x, "-y", &y]) }
         else { sh("xdotool", &["mousemove", "--sync", &x, &y]) }.map(|_| ())
+    }
+
+    /// A ring where the click is about to land.
+    fn ghost(&self, a: &Value) -> Result<(), String> {
+        let color = env("XENON_GHOST");
+        if color.is_empty() { return Ok(()); }
+        let [ox, oy, ..] = region().unwrap_or_default();
+        let (x, y) = (self.px(&a["x"])?.parse::<i32>().unwrap_or(0) + ox, self.px(&a["y"])?.parse::<i32>().unwrap_or(0) + oy);
+        if let Ok(exe) = std::env::current_exe() {
+            // It closes itself; waiting keeps the ring from being under the click.
+            let _ = std::process::Command::new(exe).args(["--ghost", &x.to_string(), &y.to_string(), &color]).status();
+        }
+        Ok(())
     }
 
     fn guard_user(&mut self) -> Result<(), String> {
@@ -236,6 +311,10 @@ impl Server {
             "click" => {
                 self.move_to(a)?;
                 guard_target(true)?;
+                let target = a["target"].as_str().unwrap_or("");
+                if env("XENON_CONFIRM_CLICKS") == "1" && needs_confirming(target) { confirm(target)?; }
+                self.ghost(a)?;
+                self.move_to(a)?; // the person may have moved it while answering
                 let button = ["left", "middle", "right"].iter().position(|b| *b == a["button"].as_str().unwrap_or("left")).ok_or("unknown button")?;
                 for _ in 0..a["count"].as_i64().unwrap_or(1).clamp(1, 3) {
                     if wayland() { sh("ydotool", &["click", ["0xC0", "0xC2", "0xC1"][button]])?; }
@@ -283,7 +362,7 @@ fn tools() -> Value {
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| json!({ "name": name, "description": description, "inputSchema": { "type": "object", "properties": properties, "required": required } });
     json!([
         tool("screenshot", "Capture the screen. Coordinates for other tools are pixels in this image.", json!({}), &[]),
-        tool("click", "Click at a position.", json!({ "x": num, "y": num, "button": { "type": "string", "enum": ["left", "middle", "right"] }, "count": num }), &["x", "y"]),
+        tool("click", "Click at a position. Set target to the words on the thing being clicked, such as \"Send\" or \"address bar\".", json!({ "x": num, "y": num, "target": text, "button": { "type": "string", "enum": ["left", "middle", "right"] }, "count": num }), &["x", "y", "target"]),
         tool("move", "Move the pointer.", json!({ "x": num, "y": num }), &["x", "y"]),
         tool("scroll", "Scroll at a position. Positive amount scrolls down.", json!({ "x": num, "y": num, "amount": num }), &["x", "y", "amount"]),
         tool("type", "Type text into the focused window.", json!({ "text": text }), &["text"]),
@@ -324,5 +403,7 @@ mod tests {
         let bad = s.handle(&json!({ "id": 2, "method": "tools/call", "params": { "name": "nope" } })).unwrap();
         assert_eq!(bad["result"]["isError"], true);
         assert_eq!((key_code("a"), key_code("f5"), key_code("nope")), (Some(30), Some(63), None));
+        assert!(needs_confirming("Send message") && needs_confirming("Buy now"));
+        assert!(!needs_confirming("address bar") && !needs_confirming("Sender settings"));
     }
 }

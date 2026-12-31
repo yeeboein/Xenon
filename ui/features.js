@@ -150,7 +150,7 @@ async function replayPanel(body) {
   const runs = await call('replay:list');
   if (panel !== 'replay') return;
   body.dataset.cwd = '';
-  if (!runs.length) { body.replaceChildren(h('p', { class: 'dim' }, 'Nothing recorded yet. Computer use actions from the last week show up here.')); return; }
+  if (!runs.length) { body.replaceChildren(h('button', { onclick: () => Auto.record(current) }, 'Save this chat’s computer task to repeat'), h('p', { class: 'dim' }, 'Nothing recorded yet. Computer use actions from the last week show up here.')); return; }
   const view = h('div', { class: 'shot' });
   const open1 = async (run, step) => {
     if (!step.shot) return;
@@ -163,7 +163,7 @@ async function replayPanel(body) {
     view.replaceChildren(img);
   };
   body.replaceChildren(
-    h('div', { class: 'form' }, h('button', { class: 'danger', onclick: async () => { await call('replay:clear'); refreshPanel(); } }, 'Delete recordings')),
+    h('div', { class: 'form' }, h('button', { onclick: () => Auto.record(current) }, 'Save this chat’s computer task to repeat'), h('button', { class: 'danger', onclick: async () => { await call('replay:clear'); refreshPanel(); } }, 'Delete recordings')),
     view,
     ...runs.flatMap((r) => [h('div', { class: 'group' }, new Date(r.steps[0].t).toLocaleString()),
       ...r.steps.map((s) => h('button', { class: 'file', onclick: () => open1(r.run, s) },

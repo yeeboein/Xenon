@@ -349,6 +349,16 @@ input[type="color"] { width: 30px; height: 28px; padding: 2px; cursor: pointer; 
 .live-time { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-top: 1px solid var(--line); }
 .live-time input[type=range] { flex: 1; accent-color: var(--accent); }
 
+/* ---------- scheduled tasks ---------- */
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 12px 0 18px; }
+.week .day { min-height: 74px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r); font-size: 12px; overflow: hidden; }
+.week .today { border-color: var(--accent); }
+.week small { display: block; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.result { margin-bottom: 6px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r); }
+.result.unread { border-color: var(--accent); }
+.result summary { cursor: pointer; }
+.result pre { white-space: pre-wrap; margin: 8px 0 0; }
+
 /* ---------- composer ---------- */
 #composer-wrap { padding: 4px max(18px, calc(50% - 378px)) 14px; }
 #working { display: flex; align-items: center; gap: 10px; padding: 0 6px 8px; font-size: 13px; color: var(--accent); }

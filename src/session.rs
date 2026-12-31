@@ -23,6 +23,8 @@ pub struct Options {
     pub resume_at: String,
     pub worktree: bool,
     pub allow_bypass: bool,
+    /// Let it drive your browser through the Claude in Chrome extension.
+    pub chrome: bool,
     pub mcp_config: Option<Value>,
     /// Extra instructions added to the system prompt.
     pub system: String,
@@ -42,6 +44,7 @@ pub fn build_args(o: &Options) -> Vec<String> {
     let mut add = |items: &[&str]| a.extend(items.iter().map(|s| s.to_string()));
     add(&["--permission-mode", if MODES.contains(&o.mode.as_str()) { &o.mode } else { "default" }]);
     if o.allow_bypass { add(&["--allow-dangerously-skip-permissions"]); }
+    if o.chrome { add(&["--chrome"]); }
     if only(&o.model, "._-[]") { add(&["--model", &o.model]); }
     if EFFORTS.contains(&o.effort.as_str()) { add(&["--effort", &o.effort]); }
     if only(&o.resume, "_-") { add(&["--resume", &o.resume]); }

@@ -122,26 +122,7 @@ const Pages = (() => {
   }
 
   function scheduled(root) {
-    const s = ctx.settings();
-    const name = h('input', { type: 'text', placeholder: 'Task name' });
-    const prompt = h('textarea', { rows: 3, placeholder: 'Prompt to run' });
-    const every = h('select', {}, ['hourly', 'daily', 'weekly'].map((v) => h('option', { value: v }, v)));
-    every.value = 'daily';
-    const day = h('select', {}, ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((d, i) => h('option', { value: i }, d)));
-    const time = h('input', { type: 'time', value: '09:00' });
-    const save = async (tasks) => { await ctx.save({ tasks }); render('scheduled'); };
-    root.append(title('Scheduled tasks'),
-      h('p', { class: 'dim' }, `Tasks run in ${ctx.cwd() || 'your home folder'} while Xenon is open or in the tray, and use your usual permission prompts.`),
-      ...s.tasks.map((t) => card(t.name, `${t.every}${t.every === 'hourly' ? '' : ` at ${t.time}`} — ${t.prompt}`,
-        button('Run now', () => ctx.runTask(t)),
-        button(t.enabled ? 'Pause' : 'Resume', () => save(s.tasks.map((x) => (x.id === t.id ? { ...x, enabled: !x.enabled } : x)))),
-        button('Delete', () => save(s.tasks.filter((x) => x.id !== t.id)), 'danger'))),
-      h('h3', {}, 'New task'),
-      h('div', { class: 'form' }, name, prompt, every, day, time, button('Add', () => {
-        if (!name.value.trim() || !prompt.value.trim()) return toast('A task needs a name and a prompt.');
-        return save([...s.tasks, { id: crypto.randomUUID(), name: name.value.trim(), prompt: prompt.value.trim(), every: every.value, day: Number(day.value), time: time.value, cwd: ctx.cwd(), enabled: true, created: Date.now() }]);
-      }, 'primary')),
-    );
+    Auto.page(root, ctx, title, () => render('scheduled'));
   }
 
   let screens = [];
@@ -193,6 +174,14 @@ const Pages = (() => {
       group('App',
       row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
       row('Change marks in the file tree', 'Shows which files are new or modified.', toggle('changeMarkers')),
+      row('Control my browser', 'Uses the Claude in Chrome extension, which you install in Chrome or Chromium.', toggle('chrome')),
+      row('Ask before “send” or “buy” clicks', 'A dialog appears before computer use clicks something that sends, spends or deletes. Needs kdialog or zenity.', toggle('confirmClicks')),
+      row('Show where it will click', 'A ring flashes on screen just before each click.', toggle('ghostCursor')),
+      row('Hide windows from screenshots', 'Titles or app names, separated by commas. They are blacked out. X11 and Hyprland, needs imagemagick.',
+        h('input', { type: 'text', value: s.hideWindows, placeholder: 'keepassxc, Signal', onchange: (e) => ctx.save({ hideWindows: e.target.value }) })),
+      row('Start at login, in the tray', 'So scheduled tasks run without you opening Xenon.', h('input', { type: 'checkbox', checked: s.startHidden, onchange: (e) => call('autostart:set', e.target.checked).then(() => { s.startHidden = e.target.checked; }) })),
+      row('Tell my phone when a task finishes', 'A push address such as https://ntfy.sh/your-secret-topic. Only the task name is sent.',
+        h('input', { type: 'text', value: s.ntfyUrl, placeholder: 'https://ntfy.sh/…', onchange: (e) => ctx.save({ ntfyUrl: e.target.value.trim() }) })),
       row('Warn before sending secrets', 'Asks first if a message looks like it holds a key or password.', toggle('secretCheck')),
       row('Archive old chats', 'Moves chats untouched for 30 days out of the way. Pinned ones stay.', h('button', { onclick: () => Archive.old(30) }, 'Archive now')),
       row('Cloud chats in the sidebar', 'Lists your Claude Code cloud sessions, using your saved sign-in.', toggle('showCloud')),

@@ -75,6 +75,9 @@ asked to make a skill, write `{SKILLS}/<name>/SKILL.md` with `name` and
 `description` frontmatter; it works in new sessions.
 
 ## More things Xenon can do
+- Scheduled tasks can also run when files change or after `git pull`, chain into one
+  another, and collect their results on the Scheduled page. Computer use can be set to
+  confirm send/buy clicks and hide chosen windows; "Control my browser" uses Claude in Chrome.
 - Terminal panel: ＋ opens more shells. Preview lists your running servers. A CI pill
   appears by the branch when `gh` is signed in. View Claude has a timeline, speed control,
   sub-agent lanes, a floating window and "Export video" (needs ffmpeg).

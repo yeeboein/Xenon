@@ -408,6 +408,7 @@ window.xenon.on('session:message', ({ key, msg }) => {
     const repeated = Array.isArray(said) && said.some((b) => b.type === 'text' && b.text === msg.result);
     if (msg.is_error && !repeated) chat.note(msg.result || (msg.errors || []).join('\n') || 'Stopped', true);
     Extras.bar(chat, Extras.cost(state, msg));
+    Auto.finished(state, msg);
     Fun.sound(msg.is_error ? 'fail' : 'done');
     state.window = Math.max(state.window, ...Object.values(msg.modelUsage || {}).map((m) => m.contextWindow || 0));
     loadHistory();
@@ -535,8 +536,8 @@ function applySettings() {
   if (!settings.showCli && panel === 'cli') setPanel('');
 }
 
-async function runTask(task) {
-  const state = newState(task.cwd || '', { title: `◷ ${task.name}`, mode: settings.mode });
+async function runTask(task, chain = 0) {
+  const state = newState(task.cwd || '', { title: `◷ ${task.name}`, mode: settings.mode, task, chain });
   await send(task.prompt, state);
 }
 

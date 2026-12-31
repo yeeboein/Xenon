@@ -11,6 +11,7 @@ mod project;
 mod rim;
 mod session;
 mod app_tools;
+mod auto;
 mod watch;
 mod cloud;
 mod pet;
@@ -75,7 +76,8 @@ fn defaults() -> Map<String, Value> {
         "stars": [], "autoTitle": true, "toured": false, "tags": {},
         "sideBySide": false, "reviewEdits": false, "changeMarkers": true,
         "sandbox": false, "privateFolders": "", "autoBashMinutes": 0, "autoBashUntil": 0, "monitor": "",
-        "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false, "showCloud": true, "archived": [], "secretCheck": true
+        "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false, "showCloud": true, "archived": [], "secretCheck": true, "chrome": false, "hideWindows": "", "confirmClicks": true, "ghostCursor": true,
+        "inbox": [], "startHidden": false, "ntfyUrl": ""
     }).as_object().cloned().unwrap()
 }
 
@@ -450,6 +452,9 @@ fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
             "XENON_PAUSE_ON_MOUSE": if st.flag("pauseOnMouse") { "1" } else { "0" },
             "XENON_ALLOW_APPS": st.text("allowApps"),
             "XENON_MONITOR": st.text("monitor"),
+            "XENON_HIDE_WINDOWS": st.text("hideWindows"),
+            "XENON_CONFIRM_CLICKS": if st.flag("confirmClicks") { "1" } else { "0" },
+            "XENON_GHOST": if st.flag("ghostCursor") { st.text("accent") } else { String::new() },
         });
         if st.flag("recordReplay") { env["XENON_REPLAY"] = json!(replay_dir().join(&key)); }
         let exe = std::env::current_exe().unwrap_or_else(|_| "xenon".into());
@@ -468,6 +473,7 @@ fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
         mcp_config,
         system: extras::guide(&plugins_dir()),
         settings: safety::session_settings(st.flag("sandbox"), &safety::private_folders(&st.text("privateFolders"), &home())),
+        chrome: st.flag("chrome"),
         blocked: if st.flag("autoBash") { linux::blocked_list(&st.text("blockedCommands")) } else { Vec::new() },
     };
     st.modes.lock().unwrap().insert(key.clone(), get("mode"));
@@ -618,7 +624,8 @@ fn run_action(app: &AppHandle, action: Option<Value>) {
 
 /// Whether a task is due at `now`. Tasks only run while Xenon is open.
 fn is_due(task: &Value, now: chrono::DateTime<Local>) -> bool {
-    if task["enabled"] != true { return false; }
+    // Tasks that wait for something to happen are not on the clock.
+    if task["enabled"] != true || ["change", "pull", "chain"].iter().any(|k| task["every"] == *k) { return false; }
     let last = task["lastRun"].as_i64().unwrap_or(0);
     if task["every"] == "hourly" { return now.timestamp_millis() - last >= 3_600_000; }
     let (h, m) = task["time"].as_str().and_then(|t| t.split_once(':')).map(|(h, m)| (h.parse().unwrap_or(9), m.parse().unwrap_or(0))).unwrap_or((9, 0));
@@ -628,7 +635,30 @@ fn is_due(task: &Value, now: chrono::DateTime<Local>) -> bool {
     now.with_nanosecond(0).unwrap_or(now).timestamp_millis() >= slot && last < slot && task["created"].as_i64().unwrap_or(0) <= slot
 }
 
+/// Has what a `change` or `pull` task watches for happened? Remembers what it saw.
+fn triggered(st: &State, task: &Value, moving: &mut HashMap<String, String>) -> bool {
+    let kind = task["every"].as_str().unwrap_or("");
+    if task["enabled"] != true || (kind != "change" && kind != "pull") { return false; }
+    let id = task["id"].as_str().unwrap_or("").to_string();
+    let Ok(folder) = st.dir(task["cwd"].as_str().unwrap_or("")) else { return false };
+    let now = auto::fingerprint(kind, &folder);
+    let mark = task["mark"].as_str().unwrap_or("");
+    if now == mark { moving.remove(&id); return false; }
+    // Wait until the files stop changing before acting on them.
+    if kind == "change" && !mark.is_empty() && moving.insert(id.clone(), now.clone()).as_deref() != Some(now.as_str()) { return false; }
+    moving.remove(&id);
+    set_mark(st, &id, &now);
+    !mark.is_empty()
+}
+
+fn set_mark(st: &State, id: &str, mark: &str) {
+    let mut all = st.get("tasks").as_array().cloned().unwrap_or_default();
+    all.iter_mut().filter(|t| t["id"] == id).for_each(|t| t["mark"] = json!(mark));
+    st.set("tasks", json!(all));
+}
+
 fn schedule(app: AppHandle) {
+    let mut moving = HashMap::new();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
         let st = state(&app);
@@ -636,7 +666,7 @@ fn schedule(app: AppHandle) {
         for task in &tasks {
             // Held tasks are not marked as run, so they start once the limit resets.
             let held = st.flag("holdTasks") && st.limit_used().is_some_and(|u| u >= st.get("warnAt").as_f64().unwrap_or(80.0));
-            if !is_due(task, Local::now()) || held || !*st.ready.lock().unwrap() { continue; }
+            if held || !*st.ready.lock().unwrap() || !(is_due(task, Local::now()) || triggered(&st, task, &mut moving)) { continue; }
             let mut all = st.get("tasks").as_array().cloned().unwrap_or_default();
             all.iter_mut().filter(|t| t["id"] == task["id"]).for_each(|t| t["lastRun"] = json!(millis()));
             st.set("tasks", json!(all));
@@ -793,6 +823,23 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "rules:get" => safety::rules(&st.dir(&plain())?)?,
         "rules:set" => { safety::set_rules(&dir("cwd")?, &a["rules"])?; Value::Null }
         "screen:list" => screens(app),
+        "task:done" => {
+            let id = plain();
+            if let Some(task) = st.get("tasks").as_array().into_iter().flatten().find(|t| t["id"] == id.as_str()) {
+                let kind = task["every"].as_str().unwrap_or("");
+                if kind == "change" || kind == "pull" {
+                    set_mark(&st, &id, &auto::fingerprint(kind, &st.dir(task["cwd"].as_str().unwrap_or(""))?));
+                }
+            }
+            Value::Null
+        }
+        "phone:notify" => { auto::phone(&st.text("ntfyUrl"), &plain())?; Value::Null }
+        "autostart:set" => {
+            let on = a.as_bool().unwrap_or(false);
+            auto::autostart(&xdg("XDG_CONFIG_HOME", ".config"), &std::env::current_exe().map_err(io)?, on)?;
+            st.set("startHidden", json!(on));
+            Value::Null
+        }
         "ci:status" => watch::ci(&st.dir(&plain())?),
         "ports:list" => json!(watch::ports()),
         "ports:stop" => { watch::stop(a["port"].as_u64().unwrap_or(0), a["pid"].as_u64().unwrap_or(0))?; Value::Null }
@@ -1035,6 +1082,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .on_page_load(move |w, p| {
             if matches!(p.event(), tauri::webview::PageLoadEvent::Started) { *state(w.app_handle()).ready.lock().unwrap() = false; }
         })
+        // Started at login: wait in the tray.
+        .visible(!std::env::args().any(|a| a == "--hidden"))
         .build()?;
     apply_zoom(app.handle());
     if state(app.handle()).flag("blur") && state(app.handle()).get("opacity").as_u64().unwrap_or(100) < 100 { ask_blur(); }
@@ -1092,6 +1141,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let [_, flag, color] = args.as_slice() {
         if flag == "--rim" { return layer_rim::serve(color); }
+    }
+    if let [_, flag, x, y, color] = args.as_slice() {
+        if flag == "--ghost" { return pet::ghost(x.parse().unwrap_or(0), y.parse().unwrap_or(0), color); }
     }
     std::panic::set_hook(Box::new(|info| app_tools::log(&data_dir(), "crash", &info.to_string())));
 
