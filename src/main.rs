@@ -11,6 +11,7 @@ mod project;
 mod rim;
 mod session;
 mod app_tools;
+mod cloud;
 mod pet;
 mod safety;
 mod code;
@@ -73,7 +74,7 @@ fn defaults() -> Map<String, Value> {
         "stars": [], "autoTitle": true, "toured": false, "tags": {},
         "sideBySide": false, "reviewEdits": false, "changeMarkers": true,
         "sandbox": false, "privateFolders": "", "autoBashMinutes": 0, "autoBashUntil": 0, "monitor": "",
-        "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false
+        "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false, "showCloud": true
     }).as_object().cloned().unwrap()
 }
 
@@ -491,7 +492,8 @@ fn open_term(app: &AppHandle, a: &Value) -> Result<Value, String> {
         "cli" => vec![bin, "--append-system-prompt".into(), extras::guide(&plugins_dir())],
         "cloud" if value.starts_with('-') => return Err("Description cannot start with \"-\"".into()),
         "cloud" => [vec![bin, "--cloud".into()], if value.is_empty() { vec![] } else { vec![value] }].concat(),
-        "teleport" => vec![bin, "--teleport".into()],
+        "teleport" if value.starts_with('-') => return Err("not a session".into()),
+        "teleport" => [vec![bin, "--teleport".into()], if value.is_empty() { vec![] } else { vec![value] }].concat(),
         "update" => vec!["bash".into(), "-c".into(), extras::update_script()],
         _ => vec![std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into())],
     };
@@ -767,6 +769,9 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "rules:get" => safety::rules(&st.dir(&plain())?)?,
         "rules:set" => { safety::set_rules(&dir("cwd")?, &a["rules"])?; Value::Null }
         "screen:list" => screens(app),
+        "cloud:list" => json!(cloud::list()?),
+        "cloud:events" => json!(cloud::events(&plain())?),
+        "prompt:master" => json!(cloud::master_prompt(&bin(), &s("text"), &st.dir(&s("cwd"))?)?),
         "usage:year" => json!(history::usage_stats(370)),
         // Sent whenever tasks start or stop.
         "pet" => {

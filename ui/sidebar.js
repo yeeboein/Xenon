@@ -130,6 +130,7 @@ const Sidebar = (() => {
       list.append(head);
       if (!section.collapsed) section.items.forEach((item) => list.append(row(item, current)));
     }
+    Cloud.section(list, current, $('#search').value.toLowerCase());
   }
 
   return {

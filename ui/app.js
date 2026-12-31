@@ -103,6 +103,7 @@ function refresh() {
   renderChips();
   $('#working-text').textContent = current?.computer ? 'Using your computer…' : 'Working…';
     $('#worktree').disabled = !!current;
+  $('#to-cloud').hidden = !current || !!current.cloud;
   input.placeholder = columns.length > 1 && current ? `Message “${current.title.slice(0, 40)}”` : 'Describe a task, or type / for commands';
   Shell.update();
   renderSidebar();
@@ -149,6 +150,7 @@ function renderSidebar() {
   const q = $('#search').value.toLowerCase();
   const items = history.map((i) => ({ ...i }));
   for (const s of open.values()) {
+    if (s.cloud) continue; // listed under Cloud
     const known = items.find((i) => i.id === s.id);
     if (known) known.state = s;
     else items.push({ id: s.id, title: s.title, cwd: s.cwd, updated: s.updated || Date.now(), state: s });
@@ -228,6 +230,10 @@ function renderChips() {
 async function send(text = input.value.trim(), state = current, background = false) {
   const files = state === current && !background ? attachments : [];
   if (!text && !files.length) return;
+  if (state?.cloud) {
+    await terminal('cloud', state.cloud.id);
+    return toast('This chat lives in the cloud: type your reply in the terminal that opened.');
+  }
   if (state === current && !background && await Shell.sendCloud(text)) return;
   const fresh = !state;
   if (!state) state = newState(folder);
@@ -632,6 +638,9 @@ window.xenon.on('app:open-chat', (key) => { const s = open.get(key); if (s) show
 window.addEventListener('error', (e) => call('log:ui', `${e.message} (${e.filename}:${e.lineno})`));
 $('#new-auto').addEventListener('click', () => Organise.autoGroup());
 $('#mic').addEventListener('click', () => Organise.voice());
+$('#master').addEventListener('click', () => Cloud.master());
+$('#to-cloud').addEventListener('click', () => Cloud.move());
+setInterval(() => { if (!document.hidden) Cloud.load(); }, 300000);
 window.xenon.on('app:task', runTask);
 window.xenon.on('app:warning', toast);
 window.xenon.on('app:image', (data) => addImage(data, 'screen-region.png'));
@@ -658,5 +667,6 @@ window.xenon.on('notify:answer', ({ key, requestId, allow }) => {
   newSession();
   await loadHistory();
   await call('app:ready');
+  Cloud.load(); // not awaited: the list can take a few seconds
   if (!settings.toured) Organise.tour();
 })();

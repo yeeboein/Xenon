@@ -75,6 +75,9 @@ asked to make a skill, write `{SKILLS}/<name>/SKILL.md` with `name` and
 `description` frontmatter; it works in new sessions.
 
 ## More things Xenon can do
+- The sidebar's **Cloud** section lists cloud sessions; **Move to cloud** (top of a chat)
+  starts a cloud session that carries the conversation on (files come from GitHub, so
+  push first). **Master prompt** by the message box rewrites a rough request with Haiku.
 - Under each reply: Copy, Copy markdown, Read aloud, Star, Regenerate, time and cost.
 - Ctrl+F finds in a chat; Alt+Up/Down jumps between your messages; Up recalls your last one.
 - Maths (`$x$`, `$$…$$`) and ```mermaid diagrams are drawn.

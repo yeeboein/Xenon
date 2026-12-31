@@ -41,6 +41,7 @@ it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - Plugin store, and plugins you ask it to make for you
 - Skills: make one with Claude, paste the code, get them from GitHub or a folder
 - Search inside every saved chat
+- Cloud sessions in the sidebar, move a chat to the cloud, and a Master prompt button
 - Code editor, side-by-side diffs, accept or reject changes, tests with problems, git history
 - Tags, groups, voice input, read aloud, maths and diagrams, backups
 - Sandbox, private folders, project rules, a record of every command, risk warnings
