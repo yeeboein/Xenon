@@ -69,6 +69,8 @@ type Match = (String, String, String, i32, f64, HashMap<String, glib::Variant>);
 /// Answer KRunner over D-Bus. `ask` is called with what to send.
 pub fn krunner(ask: impl Fn(String) + Send + Sync + 'static) -> Result<(), String> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(|e| e.to_string())?;
+    // Losing the message bus must not take the app with it.
+    bus.set_exit_on_close(false);
     let node = gio::DBusNodeInfo::for_xml(RUNNER).map_err(|e| e.to_string())?;
     let interface = node.lookup_interface("org.kde.krunner1").ok_or("no interface")?;
     bus.register_object("/runner", &interface, move |_, _, _, _, method, args, reply| {
@@ -85,8 +87,10 @@ pub fn krunner(ask: impl Fn(String) + Send + Sync + 'static) -> Result<(), Strin
             _ => reply.return_value(Some(&(Vec::<(String, String, String)>::new(),).to_variant())),
         }
     }, |_, _, _, _, _| false.to_variant(), |_, _, _, _, _, _| false).map_err(|e| e.to_string())?;
-    gio::bus_own_name_on_connection(&bus, RUNNER_NAME, gio::BusNameOwnerFlags::NONE, |_, _| {}, |_, _| {});
-    Ok(())
+    // Ask for the name directly: the library's helper crashes when the bus goes away.
+    bus.call_sync(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+        Some(&(RUNNER_NAME, 0u32).to_variant()), None, gio::DBusCallFlags::NONE, 3000, gio::Cancellable::NONE)
+        .map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
