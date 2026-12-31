@@ -48,9 +48,14 @@ pub fn refusal(class: &str, allowed: &[String]) -> Option<String> {
 
 struct Pointer { x: f64, y: f64, window: String }
 
+/// The tool that can ask about windows: xdotool on X11, kdotool on KDE Wayland.
+fn window_tool() -> Option<&'static str> {
+    if !wayland() { Some("xdotool") } else { has("kdotool").then_some("kdotool") }
+}
+
 fn pointer() -> Option<Pointer> {
-    if !wayland() {
-        let out = sh("xdotool", &["getmouselocation", "--shell"]).ok()?;
+    if let Some(tool) = window_tool() {
+        let out = sh(tool, &["getmouselocation", "--shell"]).ok()?;
         let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_string();
         return Some(Pointer { x: get("X=").parse().ok()?, y: get("Y=").parse().ok()?, window: get("WINDOW=") });
     }
@@ -61,9 +66,9 @@ fn pointer() -> Option<Pointer> {
 
 /// Class of the window under the pointer, or of the focused one.
 fn target_class(under_pointer: bool) -> Option<String> {
-    if !wayland() {
-        let id = if under_pointer { pointer()?.window } else { sh("xdotool", &["getactivewindow"]).ok()?.trim().to_string() };
-        return Some(sh("xdotool", &["getwindowclassname", &id]).ok()?.trim().to_string());
+    if let Some(tool) = window_tool() {
+        let id = if under_pointer { pointer()?.window } else { sh(tool, &["getactivewindow"]).ok()?.trim().to_string() };
+        return Some(sh(tool, &["getwindowclassname", &id]).ok()?.trim().to_string());
     }
     if !has("hyprctl") { return None; }
     if !under_pointer {

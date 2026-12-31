@@ -526,12 +526,23 @@ async function exportItem(item) {
   open.delete(state.key);
 }
 
+let system = {}; // the desktop's accent and light or dark, when following it
+
+async function followSystem() {
+  if (!settings.followSystem) return;
+  const next = await call('system:theme');
+  if (next.accent !== system.accent || next.theme !== system.theme) { system = next; applySettings(); }
+}
+
 function applySettings() {
-  document.documentElement.dataset.theme = settings.theme;
-  document.documentElement.style.setProperty('--accent', settings.accent);
-  if (term) term.options.theme = { ...term.options.theme, cursor: settings.accent };
-  document.documentElement.style.setProperty('--accent-soft', `color-mix(in srgb, ${settings.accent} 13%, transparent)`);
+  const follow = settings.followSystem ? system : {};
+  const accent = follow.accent || settings.accent;
+  document.documentElement.dataset.theme = follow.theme || settings.theme;
+  document.documentElement.style.setProperty('--accent', accent);
+  if (term) term.options.theme = { ...term.options.theme, cursor: accent };
+  document.documentElement.style.setProperty('--accent-soft', `color-mix(in srgb, ${accent} 13%, transparent)`);
   Fun.apply(settings);
+  if (settings.followSystem && system.theme === undefined && system.accent === undefined) followSystem();
   $('header .tab[data-panel=cli]').hidden = !settings.showCli;
   if (!settings.showCli && panel === 'cli') setPanel('');
 }
@@ -657,9 +668,14 @@ window.xenon.on('app:task', runTask);
 window.xenon.on('app:warning', toast);
 window.xenon.on('app:image', (data) => addImage(data, 'screen-region.png'));
 window.xenon.on('app:action', (action) => {
+  if (action.type === 'open') folder = action.folder;
   newSession();
-  if (action.type === 'ask') send(action.text, newState(folder, { mode: 'default' }));
+  if (action.type !== 'ask') return;
+  // Anything that looks like a key waits in the box for you to decide.
+  if (Secrets.find(action.text)) { input.value = action.text; autosize(); toast('That looks like it holds a key or password, so it was not sent.'); return; }
+  send(action.text, newState(folder, { mode: 'default' }));
 });
+window.addEventListener('focus', followSystem);
 window.xenon.on('notify:answer', ({ key, requestId, allow }) => {
   open.get(key)?.chat.asks.get(requestId)?.decide(allow);
   refresh();

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=openInXenon;
+X-KDE-Priority=TopLevel
+
+[Desktop Action openInXenon]
+Name=Open in Xenon
+Icon=xenon
+Exec=xenon %f

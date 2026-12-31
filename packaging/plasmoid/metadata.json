@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0",
+  "KPlugin": {
+    "Id": "com.yeeboein.xenon",
+    "Name": "Xenon",
+    "Description": "Whether Claude is working, and how much of your limit is used",
+    "Icon": "xenon",
+    "Version": "0.2.0",
+    "Category": "System Information",
+    "Authors": [{ "Name": "yeeboein" }]
+  }
+}

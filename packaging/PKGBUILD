@@ -50,6 +50,11 @@ package() {
   install -Dm755 packaging/xenon-ask "$pkgdir/usr/bin/xenon-ask"
   install -Dm755 packaging/xenon-waybar "$pkgdir/usr/bin/xenon-waybar"
   install -Dm644 packaging/xenon.desktop "$pkgdir/usr/share/applications/xenon.desktop"
+  # "Open in Xenon" in Dolphin, the KRunner search and the panel widget.
+  install -Dm755 packaging/xenon-open.desktop "$pkgdir/usr/share/kio/servicemenus/xenon-open.desktop"
+  install -Dm644 packaging/xenon-krunner.desktop "$pkgdir/usr/share/krunner/dbusplugins/xenon.desktop"
+  install -Dm644 packaging/plasmoid/metadata.json "$pkgdir/usr/share/plasma/plasmoids/com.yeeboein.xenon/metadata.json"
+  install -Dm644 packaging/plasmoid/contents/ui/main.qml "$pkgdir/usr/share/plasma/plasmoids/com.yeeboein.xenon/contents/ui/main.qml"
   install -Dm644 assets/xenon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/xenon.svg"
   install -Dm644 assets/xenon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/xenon.png"
   install -Dm644 ui/vendor/LICENSES.txt "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY"

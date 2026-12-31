@@ -154,14 +154,30 @@ pub fn update_script() -> String {
     format!(r#"set -e
 dir="${{XDG_CACHE_HOME:-$HOME/.cache}}/xenon-update"
 if [ -d "$dir/.git" ]; then git -C "$dir" fetch origin && git -C "$dir" reset --hard origin/main; else rm -rf "$dir"; git clone {REPO} "$dir"; fi
-cd "$dir/packaging"
-makepkg -sif
+# Use the ready-made package when it was built from the newest code.
+base="${{XENON_DOWNLOADS:-https://github.com/yeeboein/Xenon/releases/download/latest}}"
+get="$(mktemp -d)"
+if [ "$(uname -m)" = x86_64 ] && built="$(curl -fsSL "$base/commit.txt")" && [ "$built" = "$(git -C "$dir" rev-parse HEAD)" ] \
+  && curl -fL --progress-bar -o "$get/xenon-x86_64.pkg.tar.zst" "$base/xenon-x86_64.pkg.tar.zst" && curl -fsSL -o "$get/SHA256SUMS" "$base/SHA256SUMS" \
+  && (cd "$get" && sha256sum --ignore-missing -c SHA256SUMS); then
+  sudo pacman -U "$get/xenon-x86_64.pkg.tar.zst"
+else
+  echo 'No ready-made package for this version yet, so building it here.'
+  cd "$dir/packaging"
+  makepkg -sif
+fi
 printf '\nUpdated. Quit Xenon from the tray icon (or close it) and open it again.\n'"#)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_script_is_valid_shell() {
+        let out = std::process::Command::new("bash").args(["-n", "-c", &update_script()]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
 
     #[test]
     fn clone_addresses_and_names() {

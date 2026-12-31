@@ -40,11 +40,18 @@ pub fn setup_check(bin: &str) -> Value {
         item("GitHub CLI (pull requests, issues)", has("gh"), false, "sudo pacman -S github-cli"),
         item("Screenshots (computer use)", any(&["spectacle", "grim", "gnome-screenshot", "scrot", "maim", "import"]), false, "sudo pacman -S spectacle"),
         item("Mouse and keyboard (computer use)", any(&["ydotool", "xdotool"]), false, "sudo pacman -S ydotool  (X11: xdotool)"),
+        item("Wayland: ydotool is running", std::env::var_os("WAYLAND_DISPLAY").is_none() || ydotool_socket(), false, "systemctl --user enable --now ydotool"),
+        item("Wayland: kdotool (which window is which on KDE)", std::env::var_os("WAYLAND_DISPLAY").is_none() || any(&["kdotool", "hyprctl"]), false, "yay -S kdotool"),
         item("Notifications", has("notify-send"), false, "sudo pacman -S libnotify"),
         item("Read aloud", any(&["espeak-ng", "spd-say"]), false, "sudo pacman -S espeak-ng"),
         item("Voice input", any(&["whisper-cli", "whisper-cpp"]) && any(&["pw-record", "arecord"]), false, "yay -S whisper.cpp"),
         item("Sandbox", has("bwrap") && has("socat"), false, "sudo pacman -S bubblewrap socat"),
     ])
+}
+
+fn ydotool_socket() -> bool {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| "/tmp".into());
+    std::env::var_os("YDOTOOL_SOCKET").map(PathBuf::from).into_iter().chain([runtime.join(".ydotool_socket"), "/tmp/.ydotool_socket".into()]).any(|p| p.exists())
 }
 
 // ---------- chat titles ----------

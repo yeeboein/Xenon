@@ -228,6 +228,13 @@ const Pages = (() => {
       row('Start at login, in the tray', 'So scheduled tasks run without you opening Xenon.', h('input', { type: 'checkbox', checked: s.startHidden, onchange: (e) => call('autostart:set', e.target.checked).then(() => { s.startHidden = e.target.checked; }) })),
       row('Tell my phone when a task finishes', 'A push address such as https://ntfy.sh/your-secret-topic. Only the task name is sent.',
         h('input', { type: 'text', value: s.ntfyUrl, placeholder: 'https://ntfy.sh/…', onchange: (e) => ctx.save({ ntfyUrl: e.target.value.trim() }) })),
+      row('Follow the system colours', 'Uses the KDE accent colour and light or dark.', toggle('followSystem')),
+      ...[['quick', 'New chat'], ['region', 'Screenshot a region'], ['mini', 'Pop-up question box'], ['explain', 'Explain what is on the clipboard']].map(([id, label]) =>
+        row(`Shortcut: ${label}`, 'Works from any app, on X11. Write it like Ctrl+Alt+M, or leave it empty.', h('input', { type: 'text', value: s.shortcuts[id] || '', onchange: async (e) => {
+          s.shortcuts = { ...s.shortcuts, [id]: e.target.value.trim() };
+          const failed = await call('shortcuts:set', s.shortcuts);
+          toast(failed.length ? `Could not use ${failed.join(', ')}. Another app may have it.` : 'Shortcuts saved.');
+        } }))),
       row('Warn before sending secrets', 'Asks first if a message looks like it holds a key or password.', toggle('secretCheck')),
       row('Archive old chats', 'Moves chats untouched for 30 days out of the way. Pinned ones stay.', h('button', { onclick: () => Archive.old(30) }, 'Archive now')),
       row('Cloud chats in the sidebar', 'Lists your Claude Code cloud sessions, using your saved sign-in.', toggle('showCloud')),

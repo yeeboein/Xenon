@@ -75,6 +75,10 @@ asked to make a skill, write `{SKILLS}/<name>/SKILL.md` with `name` and
 `description` frontmatter; it works in new sessions.
 
 ## More things Xenon can do
+- From outside: `xenon .` or Dolphin's "Open in Xenon", "claude …" in KRunner, a pop-up
+  question box and "explain the clipboard" shortcuts, and a KDE panel widget. Shortcuts and
+  "Follow the system colours" are in Settings. Skills can be switched off, shared as a file
+  or copied into a project; the plugin store has categories, your own ratings and Update all.
 - Scheduled tasks can also run when files change or after `git pull`, chain into one
   another, and collect their results on the Scheduled page. Computer use can be set to
   confirm send/buy clicks and hide chosen windows; "Control my browser" uses Claude in Chrome.

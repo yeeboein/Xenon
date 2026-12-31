@@ -1,0 +1,78 @@
+# Builds ready-made downloads so updating does not mean compiling.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'ui/**', 'assets/**', 'capabilities/**', 'packaging/**', 'Cargo.*', 'build.rs', 'tauri.conf.json', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Tools
+        run: pacman -Syu --noconfirm --needed base-devel git cargo webkit2gtk-4.1 gtk3 gtk-layer-shell libayatana-appindicator xdg-utils
+      - uses: actions/checkout@v4
+      - name: Package
+        run: |
+          useradd -m builder
+          cp -r packaging /tmp/pkg
+          chown -R builder /tmp/pkg
+          cd /tmp/pkg
+          sed -i "s|^source=.*|source=('xenon::git+https://github.com/$GITHUB_REPOSITORY.git#commit=$GITHUB_SHA')|" PKGBUILD
+          su builder -c 'makepkg -f --noconfirm'
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp xenon-git-*.pkg.tar.zst "$GITHUB_WORKSPACE/out/xenon-x86_64.pkg.tar.zst"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: out/
+
+  appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libgtk-layer-shell-dev librsvg2-dev patchelf file
+      - uses: actions/checkout@v4
+      - name: AppImage
+        run: |
+          cargo install tauri-cli --version '^2' --locked
+          cargo tauri build --bundles appimage --config '{"bundle":{"active":true,"icon":["assets/xenon.png"]}}'
+          mkdir out
+          cp target/release/bundle/appimage/*.AppImage out/Xenon-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: out/
+
+  publish:
+    needs: [arch, appimage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish as the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd out
+          echo "$GITHUB_SHA" > commit.txt
+          sha256sum xenon-x86_64.pkg.tar.zst Xenon-x86_64.AppImage > SHA256SUMS
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest --target "$GITHUB_SHA" --title "Latest build" --notes "Built from $GITHUB_SHA." xenon-x86_64.pkg.tar.zst Xenon-x86_64.AppImage SHA256SUMS commit.txt

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Ask Claude</title>
+<style>
+  body { margin: 0; height: 100vh; display: flex; align-items: center; background: #161618; }
+  input { flex: 1; margin: 0 12px; padding: 14px 16px; border: 1px solid #3a3a42; border-radius: 14px; background: #1f1f23; color: #ececef; font: 15px sans-serif; outline: none; }
+  input:focus { border-color: #5b93ff; }
+</style>
+</head>
+<body>
+<input id="ask" type="text" placeholder="Ask Claude… (Enter to send, Esc to close)" autofocus>
+<script src="mini.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+Name=Ask Claude
+Comment=Type "claude" then your question
+Icon=xenon
+X-KDE-PluginInfo-Name=xenon
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=com.yeeboein.xenon.krunner
+X-Plasma-DBusRunner-Path=/runner

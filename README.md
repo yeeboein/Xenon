@@ -71,6 +71,12 @@ it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - Scheduled tasks, tray icon, notifications, `Ctrl+Alt+Space` quick entry
 - Dark and light themes
 
+## Downloads
+
+Every push to `main` builds an Arch package and an AppImage, published as the
+[latest release](https://github.com/yeeboein/Xenon/releases/tag/latest). **Update Xenon**
+uses that package when it matches the newest code, and builds from source when not.
+
 ## Computer use
 
 Turn it on in **Settings**, then start a new session. While the computer is being
