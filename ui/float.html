@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src ipc: http://ipc.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Xenon · View Claude</title>
+<style>
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #161618; color: #ececef; font: 13px sans-serif; overflow: hidden; }
+  header { padding: 8px 12px; color: #8d8d96; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #2c2c31; }
+  h1 { margin: 0; padding: 8px 12px; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  pre { flex: 1; margin: 0; padding: 4px 12px 10px; overflow: hidden; font: 12px monospace; white-space: pre-wrap; overflow-wrap: anywhere; display: flex; flex-direction: column; justify-content: flex-end; }
+  .wait h1 { color: #d9a441; }
+</style>
+</head>
+<body>
+<header id="chat">Xenon</header>
+<h1 id="step">Nothing running</h1>
+<pre id="body"></pre>
+<script src="float.js"></script>
+</body>
+</html>

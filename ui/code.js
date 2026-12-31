@@ -29,6 +29,27 @@ const Code = (() => {
 
   // ---------- files ----------
   const openDirs = new Set();
+  const busy = new Map(); // chat key -> absolute path being edited
+
+  /** Mark the file Claude is writing, opening the folders down to it. */
+  function editingFrom(state, message) {
+    for (const b of message.content || []) {
+      if (b.type !== 'tool_use' || !/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(b.name)) continue;
+      const path = b.input?.file_path || b.input?.notebook_path;
+      if (!path) continue;
+      busy.set(state.key, path);
+      const cwd = state.cwd || settings.home;
+      if (path.startsWith(`${cwd}/`)) {
+        const parts = path.slice(cwd.length + 1).split('/').slice(0, -1);
+        parts.forEach((_, i) => openDirs.add(`${cwd}/${parts.slice(0, i + 1).join('/')}`));
+      }
+      if (panel === 'files') refreshPanel();
+    }
+  }
+
+  function editingDone(state) {
+    if (busy.delete(state.key) && panel === 'files') refreshPanel();
+  }
   let editing = null; // { cm, dirty }
 
   async function files(body, cwd) {
@@ -39,7 +60,8 @@ const Code = (() => {
       for (const e of await call('project:list', { cwd, dir })) {
         const path = dir === '.' ? e.name : `${dir}/${e.name}`;
         const mark = e.dir ? (Object.keys(marks).some((p) => p.startsWith(`${path}/`)) ? '•' : '') : marks[path];
-        rows.push(h('button', { class: `file${mark ? ' changed' : ''}`, style: `padding-left:${8 + depth * 14}px`, onclick: () => {
+        const writing = [...busy.values()].includes(`${cwd}/${path}`);
+        rows.push(h('button', { class: `file${mark ? ' changed' : ''}${writing ? ' editing' : ''}`, style: `padding-left:${8 + depth * 14}px`, onclick: () => {
           if (!e.dir) return openFile(path);
           if (openDirs.has(`${cwd}/${path}`)) openDirs.delete(`${cwd}/${path}`); else openDirs.add(`${cwd}/${path}`);
           files(body, cwd);
@@ -211,5 +233,5 @@ const Code = (() => {
     } catch (e) { out.replaceChildren(h('p', { class: 'dim' }, String(e))); }
   }
 
-  return { files, openFile, sideBySide, review, tests, gitPanel, leaveEditor: () => { editing = null; }, problems };
+  return { editingFrom, editingDone, files, openFile, sideBySide, review, tests, gitPanel, leaveEditor: () => { editing = null; }, problems };
 })();

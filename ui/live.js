@@ -10,6 +10,8 @@ const Live = (() => {
   let restedSince = 0;
   let painted = '';
   let frame = 0;
+  let rate = 1; // replay speed, 0 is instant
+  let only = null; // the agent lane being followed, null for all
 
   // ---------- turning messages into steps ----------
 
@@ -36,9 +38,9 @@ const Live = (() => {
   const steps = (s) => (s.steps ||= []);
   const find = (s, id) => steps(s).find((x) => x.id === id);
 
-  function addTool(s, id, name, input) {
+  function addTool(s, id, name, input, lane = '') {
     let step = find(s, id);
-    if (!step) { step = { id, name, json: '', input: null, output: '', done: false }; steps(s).push(step); }
+    if (!step) { step = { id, name, lane, json: '', input: null, output: '', done: false }; steps(s).push(step); }
     if (input) step.input = input;
     return step;
   }
@@ -75,8 +77,8 @@ const Live = (() => {
       }
     } else if (msg.type === 'assistant') {
       for (const b of msg.message.content || []) {
-        if (b.type === 'tool_use') addTool(s, b.id, b.name, b.input);
-        else if (b.type === 'text' && b.text && (msg.parent_tool_use_id || !s.streamedText)) steps(s).push({ id: `say-${steps(s).length}`, name: 'Says', text: b.text, done: true });
+        if (b.type === 'tool_use') addTool(s, b.id, b.name, b.input, msg.parent_tool_use_id || '');
+        else if (b.type === 'text' && b.text && (msg.parent_tool_use_id || !s.streamedText)) steps(s).push({ id: `say-${steps(s).length}`, name: 'Says', lane: msg.parent_tool_use_id || '', text: b.text, done: true });
       }
     } else if (msg.type === 'user' && Array.isArray(msg.message.content)) {
       msg.message.content.filter((b) => b.type === 'tool_result').forEach((b) => result(s, b));
@@ -167,10 +169,33 @@ const Live = (() => {
 
   // ---------- playback ----------
 
+  /** One card per agent when sub-agents are working; click to follow only that one. */
+  function lanes(all) {
+    const ids = [...new Set(all.map((s) => s.lane || ''))].filter(Boolean);
+    const bar = $('.live-lanes', box);
+    bar.hidden = !ids.length;
+    if (!ids.length) { only = null; return; }
+    const card = (id, name) => {
+      const mine = id === null ? all : all.filter((s) => (s.lane || '') === id);
+      const last = mine.at(-1);
+      return h('button', { class: only === id ? 'sel' : '', onclick: () => { only = id; const at = all.findLastIndex((s) => id === null || (s.lane || '') === id); $('.live-lanes', box).dataset.key = ''; if (at >= 0) jump(at); } },
+        h('b', {}, `${name} · ${mine.length}`), h('small', {}, last ? describe(last).title : ''));
+    };
+    const label = (id, i) => { const task = all.find((s) => s.id === id); return (task && field(task, 'description')) || `Agent ${i + 1}`; };
+    const key = `${only}|${all.length}`;
+    if (bar.dataset.key === key) return;
+    bar.dataset.key = key;
+    bar.replaceChildren(card(null, 'Everything'), card('', 'Main'), ...ids.map((id, i) => card(id, label(id, i))));
+  }
+
   function paint() {
     frame = 0;
     if (!box) return;
-    const all = steps(state);
+    const every = steps(state);
+    lanes(every);
+    const all = only === null ? every : every.filter((s) => (s.lane || '') === only);
+    const slider = $('.live-time input', box);
+    slider.max = Math.max(0, all.length - 1);
     const asking = new Set([...state.chat.asks.values()].map((c) => c.toolUse));
     all.forEach((s) => { if (s.waiting && !asking.has(s.id)) s.waiting = false; });
     const list = $('.live-steps', box);
@@ -180,6 +205,8 @@ const Live = (() => {
     if (follow && needsYou >= 0 && needsYou !== index) { index = needsYou; shown = 0; restedSince = 0; }
     index = Math.max(0, Math.min(index, all.length - 1));
     const step = all[index];
+    slider.value = index;
+    $('.live-count', box).textContent = all.length ? `${index + 1} / ${all.length}` : '';
     const running = state.running;
     $('.live-status', box).textContent = !all.length ? 'Waiting for something to happen'
       : running ? (index < all.length - 1 ? `Catching up, ${all.length - 1 - index} behind` : 'Live') : `Step ${index + 1} of ${all.length}`;
@@ -193,8 +220,8 @@ const Live = (() => {
 
     const d = describe(step);
     // Commands and code are typed out; anything read back appears quickly.
-    const speed = d.kind === 'code' || d.kind === 'run' ? 24 : 6;
-    if (shown < d.body.length) shown = Math.min(d.body.length, shown + Math.max(2, Math.ceil((d.body.length - shown) / speed)));
+    const speed = (d.kind === 'code' || d.kind === 'run' ? 24 : 6) / rate;
+    if (shown < d.body.length) shown = rate === 0 ? d.body.length : Math.min(d.body.length, shown + Math.max(1, Math.ceil((d.body.length - shown) / speed)));
     const typing = shown < d.body.length || !step.done;
     const signature = [step.id, shown, d.body.length, step.done, step.waiting, !!step.output, !!step.image, d.title].join();
     if (signature !== painted) {
@@ -206,7 +233,7 @@ const Live = (() => {
 
     if (follow && shown >= d.body.length && step.done && index < all.length - 1) {
       restedSince ||= performance.now();
-      if (performance.now() - restedSince > DWELL) { index++; shown = 0; restedSince = 0; }
+      if (performance.now() - restedSince > (rate ? DWELL / rate : DWELL / 4)) { index++; shown = 0; restedSince = 0; }
       schedule();
     } else {
       restedSince = 0;
@@ -221,7 +248,7 @@ const Live = (() => {
   function jump(i) {
     index = i;
     shown = Infinity;
-    follow = i >= steps(state).length - 1;
+    follow = i >= steps(state).filter((s) => only === null || (s.lane || '') === only).length - 1;
     $('#live-follow').checked = follow;
     painted = '';
     schedule();
@@ -244,15 +271,24 @@ const Live = (() => {
     shown = 0;
     follow = true;
     painted = '';
+    only = null;
     box = h('div', { id: 'live' },
       h('header', {}, h('span', { class: 'm mood' }), h('b', {}, state.title), h('span', { class: 'live-status' }),
         h('label', { class: 'pill' }, h('input', { type: 'checkbox', id: 'live-follow', checked: true, onchange: (e) => { follow = e.target.checked; schedule(); } }), ' Follow'),
         h('button', { onclick: () => { index = 0; shown = 0; follow = true; $('#live-follow').checked = true; painted = ''; schedule(); } }, 'Replay'),
+        h('button', { onclick: () => Float.toggle(true).then(close) }, 'Float'),
+        h('button', { onclick: () => Video.save(state) }, 'Export video'),
         h('button', { id: 'live-close', onclick: close }, 'Close')),
-      h('div', { class: 'live-body' }, h('nav', { class: 'live-steps' }), h('div', { class: 'live-stage' })));
+      h('div', { class: 'live-lanes', hidden: true }),
+      h('div', { class: 'live-body' }, h('nav', { class: 'live-steps' }), h('div', { class: 'live-stage' })),
+      h('div', { class: 'live-time' },
+        h('input', { type: 'range', min: 0, max: 0, 'aria-label': 'Timeline', oninput: (e) => jump(Number(e.target.value)) }),
+        h('span', { class: 'live-count dim' }),
+        h('select', { title: 'Replay speed', onchange: (e) => { rate = Number(e.target.value); painted = ''; schedule(); } },
+          [[0.5, '½×'], [1, '1×'], [2, '2×'], [4, '4×'], [0, 'Instant']].map(([v, label]) => h('option', { value: v, selected: v === rate }, label)))));
     document.body.append(box);
     schedule();
   }
 
-  return { message, watch, close, partialField, refresh: () => { if (box) schedule(); }, get open() { return !!box; } };
+  return { message, watch, close, partialField, describe, refresh: () => { if (box) schedule(); }, get open() { return !!box; } };
 })();

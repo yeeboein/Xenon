@@ -327,6 +327,28 @@ input[type="color"] { width: 30px; height: 28px; padding: 2px; cursor: pointer; 
 #secret-warning span { flex: 1 1 260px; }
 #secret-warning button:not(.primary) { border-color: var(--line-2); }
 
+/* ---------- watching ---------- */
+#termbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px 0; }
+.ttab { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; }
+.ttab.active { border-color: var(--accent); background: var(--accent-soft); }
+#termbar button { padding: 2px 9px; font-size: 12px; }
+.term-extra { flex: 1; min-height: 0; padding: 8px; background: #161618; }
+.ports { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 8px 8px; font-size: 12px; }
+.port { display: inline-flex; border: 1px solid var(--line-2); border-radius: 20px; }
+.ports button { padding: 1px 9px; font-size: 12px; }
+#ci.ci-ok { color: #46b96b; }
+#ci.ci-bad { color: var(--bad); }
+#ci.ci-run { color: #d9a441; }
+#meter { margin-left: 10px; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.file.editing { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); animation: pulse 1.2s infinite; }
+.live-lanes { display: flex; gap: 8px; padding: 8px 12px; overflow-x: auto; border-bottom: 1px solid var(--line); }
+.live-lanes button { flex: 1 0 190px; max-width: 320px; text-align: left; border: 1px solid var(--line); border-radius: var(--r); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-lanes button b, .live-lanes button small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.live-lanes button small { color: var(--dim); }
+.live-lanes button.sel { border-color: var(--accent); background: var(--accent-soft); }
+.live-time { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-top: 1px solid var(--line); }
+.live-time input[type=range] { flex: 1; accent-color: var(--accent); }
+
 /* ---------- composer ---------- */
 #composer-wrap { padding: 4px max(18px, calc(50% - 378px)) 14px; }
 #working { display: flex; align-items: center; gap: 10px; padding: 0 6px 8px; font-size: 13px; color: var(--accent); }

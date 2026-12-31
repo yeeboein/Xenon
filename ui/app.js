@@ -104,6 +104,7 @@ function refresh() {
   $('#working-text').textContent = current?.computer ? 'Using your computer…' : 'Working…';
     $('#worktree').disabled = !!current;
   $('#to-cloud').hidden = !current || !!current.cloud;
+  if (current) Meter.paint(current);
   input.placeholder = columns.length > 1 && current ? `Message “${current.title.slice(0, 40)}”` : 'Describe a task, or type / for commands';
   Shell.update();
   renderSidebar();
@@ -375,6 +376,10 @@ window.xenon.on('session:message', ({ key, msg }) => {
   if (!state.running && msg.type === 'stream_event') { state.running = true; refresh(); }
   Cli.message(state, msg);
   Live.message(state, msg);
+  Meter.message(state, msg);
+  Float.push();
+  if (msg.type === 'assistant') Code.editingFrom(state, msg.message);
+  if (msg.type === 'result') Code.editingDone(state);
   if (msg.type === 'assistant' && !msg.parent_tool_use_id && msg.message.usage) {
     const u = msg.message.usage;
     state.context = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.output_tokens || 0);
@@ -460,8 +465,9 @@ async function terminal(kind = 'shell', value = '') {
   await call('term:resize', { id: termId, rows: term.rows, cols: term.cols });
   term.focus();
 }
-window.xenon.on('term:data', ({ id, data }) => { if (id === termId) term?.write(data); else Shell.loginData(data); });
+window.xenon.on('term:data', ({ id, data }) => { if (id === termId) term?.write(data); else if (!Terms.write(id, data)) Shell.loginData(data); });
 window.xenon.on('term:exit', ({ id, code }) => {
+  if (Terms.write(id, `\r\n[exited ${code}]\r\n`)) return;
   if (id !== termId) return; termLive = false; term?.write(`\r\n[exited ${code}]\r\n`); });
 
 function setPanel(name, startShell = true) {
@@ -473,6 +479,7 @@ function setPanel(name, startShell = true) {
   $('#preview').hidden = name !== 'preview';
   if (name === 'preview') buildPreview();
   $('#panel-body').hidden = ['terminal', 'cli', 'preview'].includes(name);
+  Terms.panel(name);
   $$('header .tab').forEach((b) => b.classList.toggle('active', b.dataset.panel === name));
   if (name === 'terminal' && startShell) {
     if (!termLive) terminal();
@@ -639,6 +646,9 @@ window.xenon.on('app:open-chat', (key) => { const s = open.get(key); if (s) show
 window.addEventListener('error', (e) => call('log:ui', `${e.message} (${e.filename}:${e.lineno})`));
 $('#new-auto').addEventListener('click', () => Organise.autoGroup());
 $('#mic').addEventListener('click', () => Organise.voice());
+window.floatStates = () => open.values();
+$('#ci').addEventListener('click', (e) => { e.stopPropagation(); CI.open(); });
+setInterval(() => { if (!document.hidden && !$('#branch').hidden) CI.refresh(); }, 60000);
 $('#master').addEventListener('click', () => Cloud.master());
 $('#to-cloud').addEventListener('click', () => Cloud.move());
 setInterval(() => { if (!document.hidden) Cloud.load(); }, 300000);

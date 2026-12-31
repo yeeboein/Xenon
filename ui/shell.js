@@ -87,6 +87,7 @@ const Shell = (() => {
     branch = cwd ? await call('git:branches', cwd).catch(() => null) : null;
     if (cwd !== folder) return;
     $('#branch').hidden = !branch;
+    CI.refresh();
     $('#branch-name').textContent = branch?.current || 'detached';
   }
 

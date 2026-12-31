@@ -11,6 +11,7 @@ mod project;
 mod rim;
 mod session;
 mod app_tools;
+mod watch;
 mod cloud;
 mod pet;
 mod safety;
@@ -414,6 +415,29 @@ fn on_message(app: &AppHandle, key: &str, msg: Value) {
     }
 }
 
+/// The small always-on-top view of what Claude is doing.
+fn float_window(app: &AppHandle, open: bool) -> Result<(), String> {
+    let (handle, app) = (app.clone(), app.clone());
+    handle.run_on_main_thread(move || {
+        match (app.get_webview_window("float"), open) {
+            (Some(w), false) => { let _ = w.close(); }
+            (Some(w), true) => { let _ = w.show(); }
+            (None, false) => {}
+            (None, true) => {
+                let built = WebviewWindowBuilder::new(&app, "float", WebviewUrl::App("float.html".into()))
+                    .title("Xenon · View Claude").inner_size(420.0, 260.0).min_inner_size(260.0, 160.0).always_on_top(true).build();
+                match built {
+                    Ok(w) => {
+                        let back = app.clone();
+                        w.on_window_event(move |e| if matches!(e, tauri::WindowEvent::Destroyed) { emit(&back, "float:closed", Value::Null) });
+                    }
+                    Err(e) => emit(&app, "app:warning", json!(format!("Could not open the floating window: {e}"))),
+                }
+            }
+        }
+    }).map_err(|e| e.to_string())
+}
+
 fn start_session(app: &AppHandle, a: &Value) -> Result<Value, String> {
     let st = state(app);
     let get = |k: &str| a[k].as_str().unwrap_or("").to_string();
@@ -769,6 +793,20 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "rules:get" => safety::rules(&st.dir(&plain())?)?,
         "rules:set" => { safety::set_rules(&dir("cwd")?, &a["rules"])?; Value::Null }
         "screen:list" => screens(app),
+        "ci:status" => watch::ci(&st.dir(&plain())?),
+        "ports:list" => json!(watch::ports()),
+        "ports:stop" => { watch::stop(a["port"].as_u64().unwrap_or(0), a["pid"].as_u64().unwrap_or(0))?; Value::Null }
+        "float:set" => { float_window(app, a.as_bool().unwrap_or(false))?; Value::Null }
+        "float:push" => { let _ = app.emit_to("float", "float:update", a.clone()); Value::Null }
+        "video:start" => { watch::video_start(&data_dir())?; Value::Null }
+        "video:frame" => { watch::video_frame(&data_dir(), a["n"].as_u64().unwrap_or(0), &s("data"))?; Value::Null }
+        "video:save" => {
+            let name: String = s("name").chars().filter(|c| c.is_alphanumeric() || " _-".contains(*c)).take(60).collect();
+            let name = if name.trim().is_empty() { "replay".into() } else { name.trim().to_string() };
+            let Some(file) = choose(app, gtk::FileChooserAction::Save, false, Some(format!("{name}.mp4"))).into_iter().next() else { return Ok(Value::Null) };
+            watch::video_save(&data_dir(), &file)?;
+            json!(file)
+        }
         "cloud:list" => json!(cloud::list()?),
         "cloud:events" => json!(cloud::events(&plain())?),
         "prompt:master" => json!(cloud::master_prompt(&bin(), &s("text"), &st.dir(&s("cwd"))?)?),

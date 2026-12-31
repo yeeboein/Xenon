@@ -139,7 +139,9 @@ function buildPreview() {
     const data = await call('preview:capture', { x: r.x, y: r.y, width: r.width, height: r.height });
     addImage(data, 'preview.png');
   };
-  box.append(h('div', { class: 'form' }, url, h('button', { onclick: go }, 'Load'), h('button', { onclick: shoot }, 'Send screenshot to chat')), frame);
+  const running = h('div', { class: 'ports' });
+  box.append(h('div', { class: 'form' }, url, h('button', { onclick: go }, 'Load'), h('button', { onclick: shoot }, 'Send screenshot to chat')), running, frame);
+  Ports.show(running, (port) => { url.value = port; go(); });
 }
 
 // ---------- computer use replay ----------

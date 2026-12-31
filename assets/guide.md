@@ -75,6 +75,9 @@ asked to make a skill, write `{SKILLS}/<name>/SKILL.md` with `name` and
 `description` frontmatter; it works in new sessions.
 
 ## More things Xenon can do
+- Terminal panel: ＋ opens more shells. Preview lists your running servers. A CI pill
+  appears by the branch when `gh` is signed in. View Claude has a timeline, speed control,
+  sub-agent lanes, a floating window and "Export video" (needs ffmpeg).
 - The sidebar's **Cloud** section lists cloud sessions; **Move to cloud** (top of a chat)
   starts a cloud session that carries the conversation on (files come from GitHub, so
   push first). **Master prompt** by the message box rewrites a rough request with Haiku.

@@ -1,1 +1,1 @@
-{ "identifier": "default", "description": "The main window", "windows": ["main"], "permissions": ["core:default"] }
+{ "identifier": "default", "description": "The main window", "windows": ["main", "float"], "permissions": ["core:default"] }
