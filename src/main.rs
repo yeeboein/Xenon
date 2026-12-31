@@ -74,7 +74,7 @@ fn defaults() -> Map<String, Value> {
         "stars": [], "autoTitle": true, "toured": false, "tags": {},
         "sideBySide": false, "reviewEdits": false, "changeMarkers": true,
         "sandbox": false, "privateFolders": "", "autoBashMinutes": 0, "autoBashUntil": 0, "monitor": "",
-        "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false, "showCloud": true
+        "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false, "showCloud": true, "archived": [], "secretCheck": true
     }).as_object().cloned().unwrap()
 }
 

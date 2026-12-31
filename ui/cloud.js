@@ -96,6 +96,7 @@ const Cloud = (() => {
     const button = $('#master');
     const before = input.value;
     if (!before.trim()) return toast('Type something first, then press Master prompt.');
+    if (!await Secrets.confirmSend(before)) return;
     button.disabled = true;
     button.classList.add('busy');
     try {

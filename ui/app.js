@@ -234,6 +234,7 @@ async function send(text = input.value.trim(), state = current, background = fal
     await terminal('cloud', state.cloud.id);
     return toast('This chat lives in the cloud: type your reply in the terminal that opened.');
   }
+  if (state === current && !background && !await Secrets.confirmSend(text)) return;
   if (state === current && !background && await Shell.sendCloud(text)) return;
   const fresh = !state;
   if (!state) state = newState(folder);

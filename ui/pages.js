@@ -193,6 +193,8 @@ const Pages = (() => {
       group('App',
       row('Show the CLI while working', 'Opens a live command line view beside the chat when a task starts.', toggle('showCli')),
       row('Change marks in the file tree', 'Shows which files are new or modified.', toggle('changeMarkers')),
+      row('Warn before sending secrets', 'Asks first if a message looks like it holds a key or password.', toggle('secretCheck')),
+      row('Archive old chats', 'Moves chats untouched for 30 days out of the way. Pinned ones stay.', h('button', { onclick: () => Archive.old(30) }, 'Archive now')),
       row('Cloud chats in the sidebar', 'Lists your Claude Code cloud sessions, using your saved sign-in.', toggle('showCloud')),
       row('Name chats automatically', 'Asks a small model for a short title after the first reply. Uses a little of your plan.', toggle('autoTitle')),
       row('Keep running in the tray', 'Closing the window hides it, so scheduled tasks keep working.', toggle('closeToTray')),

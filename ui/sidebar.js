@@ -4,6 +4,7 @@ const Sidebar = (() => {
   let ctx;
   let menu = null;
   let naming = false;
+  let showArchived = false;
 
   const closeMenu = () => { menu?.remove(); menu = null; };
   document.addEventListener('click', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); });
@@ -22,9 +23,14 @@ const Sidebar = (() => {
 
   /** Split sessions into ordered [{ id, name, items }] sections. */
   function sections(items, settings) {
-    const pinned = items.filter((i) => settings.pinned.includes(i.id));
-    const rest = items.filter((i) => !settings.pinned.includes(i.id));
-    return [...(pinned.length ? [{ id: 'pinned', name: 'Pinned', items: pinned }] : []), ...grouped(rest, settings)];
+    const archived = items.filter((i) => Archive.has(i.id));
+    const live = items.filter((i) => !Archive.has(i.id));
+    const pinned = live.filter((i) => settings.pinned.includes(i.id));
+    const rest = live.filter((i) => !settings.pinned.includes(i.id));
+    // A search looks inside the archive too.
+    const collapsed = !showArchived && !$('#search').value;
+    return [...(pinned.length ? [{ id: 'pinned', name: 'Pinned', items: pinned }] : []), ...grouped(rest, settings),
+      ...(archived.length ? [{ id: 'archived', name: 'Archived', collapsed, items: archived }] : [])];
   }
 
   function grouped(items, settings) {
@@ -75,6 +81,8 @@ const Sidebar = (() => {
       { label: 'Open in new column', run: () => ctx.openColumn(item) },
       item.id && { label: ctx.settings().pinned.includes(item.id) ? 'Unpin' : 'Pin to top', run: () => ctx.pin(item.id) },
       { label: 'Export as Markdown', run: () => ctx.export(item) },
+      item.id && { label: Selection.has(item.id) ? 'Unselect' : 'Select (or Shift+click)', run: () => Selection.toggle(item) },
+      item.id && { label: Archive.has(item.id) ? 'Unarchive' : 'Archive', run: () => Archive.set([item.id], !Archive.has(item.id)) },
       item.id && { label: 'Tags…', run: () => Organise.editTags(anchor, item.id) },
       item.file && { label: 'Add to current message as context', run: () => Organise.addAsContext(item) },
       item.id && { label: 'Rename', run: () => ctx.rename(item) },
@@ -91,13 +99,13 @@ const Sidebar = (() => {
     const state = item.state;
     const open = () => ctx.open(item);
     return h('div', {
-      class: state && state === current ? 'session active' : 'session',
+      class: `session${state && state === current ? ' active' : ''}${Selection.has(item.id) ? ' picked' : ''}`,
       draggable: !!item.id,
       ondragstart: (e) => e.dataTransfer.setData('text/x-session', item.id),
       oncontextmenu: (e) => { e.preventDefault(); itemMenu(e.currentTarget, item); },
     },
     state?.chat.asks.size ? h('span', { class: 'dot wait', title: 'Waiting for you' }) : state?.running ? h('span', { class: 'dot', title: 'Working' }) : null,
-    h('button', { class: 'title', title: `${item.title}\n${item.cwd}`, 'data-id': item.id, onclick: (e) => (e.ctrlKey ? ctx.openColumn(item) : open()) }, item.title),
+    h('button', { class: 'title', title: `${item.title}\n${item.cwd}`, 'data-id': item.id, onclick: (e) => (e.shiftKey || Selection.size ? Selection.toggle(item) : e.ctrlKey ? ctx.openColumn(item) : open()) }, item.title),
     Organise.tagsOf(item.id).slice(0, 2).map((t) => h('span', { class: 'tag-chip' }, t)),
     h('button', { class: 'act', title: 'More', onclick: (e) => { e.stopPropagation(); itemMenu(e.currentTarget, item); } }, '⋯'));
   }
@@ -114,7 +122,8 @@ const Sidebar = (() => {
         h('span', { style: g?.color ? `color:${g.color}` : '' }, pinned ? section.name : `${section.collapsed ? '▸' : '▾'} ${g?.icon ? `${g.icon} ` : ''}${section.name} (${section.items.length})`),
         g ? h('button', { class: 'act', title: 'Colour, icon, order', onclick: (e) => { e.stopPropagation(); Organise.groupMenu(e.currentTarget, g); } }, '⋯') : null);
       if (g) Organise.draggableGroup(head, g);
-      if (!pinned) {
+      if (section.id === 'archived') head.addEventListener('click', () => { showArchived = !showArchived; ctx.render(); });
+      else if (!pinned) {
         head.addEventListener('click', async () => {
           if (g) {
             await ctx.save({ groups: settings.groups.map((x) => (x.id === g.id ? { ...x, collapsed: !x.collapsed } : x)) });
@@ -131,6 +140,7 @@ const Sidebar = (() => {
       if (!section.collapsed) section.items.forEach((item) => list.append(row(item, current)));
     }
     Cloud.section(list, current, $('#search').value.toLowerCase());
+    Selection.bar();
   }
 
   return {
