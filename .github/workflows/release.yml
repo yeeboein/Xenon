@@ -4,7 +4,6 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'ui/**', 'assets/**', 'capabilities/**', 'packaging/**', 'Cargo.*', 'build.rs', 'tauri.conf.json', '.github/workflows/release.yml']
   workflow_dispatch:
 
 concurrency:
