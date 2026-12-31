@@ -152,6 +152,36 @@ const Selection = (() => {
   return { has, toggle, bar, clear, get size() { return picked.size; } };
 })();
 
+/** Saved prompts with {{blanks}} ask for them before filling the message box. */
+const Template = (() => {
+  const names = (text) => [...new Set([...text.matchAll(/\{\{\s*([^{}\n]{1,60}?)\s*\}\}/g)].map((m) => m[1]))];
+  const fill = (text, values) => text.replace(/\{\{\s*([^{}\n]{1,60}?)\s*\}\}/g, (all, name) => values[name] ?? all);
+
+  function put(text) {
+    input.value = text;
+    autosize();
+    input.focus();
+  }
+
+  function use(text) {
+    const blanks = names(text);
+    if (!blanks.length) return put(text);
+    $('#template-form')?.remove();
+    const fields = blanks.map((name) => h('label', {}, name, h('input', { type: 'text', 'data-name': name })));
+    const form = h('form', { id: 'template-form' }, ...fields, h('div', { class: 'form' },
+      h('button', { class: 'primary', type: 'submit' }, 'Fill in'), h('button', { type: 'button', onclick: () => form.remove() }, 'Cancel')));
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      put(fill(text, Object.fromEntries($$('input', form).map((i) => [i.dataset.name, i.value]))));
+      form.remove();
+    });
+    $('#composer').prepend(form);
+    $('input', form).focus();
+  }
+
+  return { use, names, fill };
+})();
+
 /** Warn before a key or password is sent. */
 const Secrets = (() => {
   const PATTERNS = [

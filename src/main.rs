@@ -77,7 +77,7 @@ fn defaults() -> Map<String, Value> {
         "sideBySide": false, "reviewEdits": false, "changeMarkers": true,
         "sandbox": false, "privateFolders": "", "autoBashMinutes": 0, "autoBashUntil": 0, "monitor": "",
         "colors": [], "font": "", "monoFont": "", "zoom": 1, "compact": false, "opacity": 100, "blur": false, "outfit": "", "pet": false, "sounds": false, "showCloud": true, "archived": [], "secretCheck": true, "chrome": false, "hideWindows": "", "confirmClicks": true, "ghostCursor": true,
-        "inbox": [], "startHidden": false, "ntfyUrl": ""
+        "inbox": [], "startHidden": false, "ntfyUrl": "", "pluginStars": {}
     }).as_object().cloned().unwrap()
 }
 
@@ -959,6 +959,27 @@ fn handle(app: &AppHandle, channel_name: &str, a: Value) -> Result<Value, String
         "ext:mcpAdd" => extensions::mcp_add(&bin(), &a["server"], &dir("cwd")?)?,
         "ext:mcpRemove" => extensions::mcp_remove(&bin(), &s("name"), &dir("cwd")?)?,
         "speak" => { speech::speak(&plain())?; Value::Null }
+        "ext:details" => extensions::details(&bin(), &s("id"), &dir("cwd")?)?,
+        "ext:updateAll" => extensions::update_all(&bin(), &st.dir(&plain())?),
+        "skill:off" => json!(skills::find(&skills::off_dir(&skills::dir()))),
+        "skill:switch" => { skills::switch(&skills::dir(), &s("name"), a["on"] == true)?; Value::Null }
+        "skill:toProject" => {
+            let from = skills::own(&skills::dir(), &s("name"))?;
+            let to = dir("cwd")?.join(".claude/skills").join(s("name"));
+            if to.exists() { return Err("This folder already has that skill".into()); }
+            skills::copy(&from, &to, &mut (30 * 1024 * 1024))?;
+            Value::Null
+        }
+        "skill:export" => {
+            let name = plain();
+            let Some(file) = choose(app, gtk::FileChooserAction::Save, false, Some(format!("{name}.skill.tar.gz"))).into_iter().next() else { return Ok(Value::Null) };
+            skills::export(&skills::dir(), &name, &file)?;
+            json!(file)
+        }
+        "skill:import" => {
+            let Some(file) = choose(app, gtk::FileChooserAction::Open, false, None).into_iter().next() else { return Ok(Value::Null) };
+            json!(skills::import(&file, &skill_cache())?)
+        }
         "skill:dir" => json!(skills::dir()),
         "skill:read" => json!(fs::read_to_string(skills::own(&skills::dir(), &plain())?.join("SKILL.md")).map_err(io)?),
         "skill:save" => json!(skills::save(&skills::dir(), &s("name"), &s("text"), a["replace"] == true)?),

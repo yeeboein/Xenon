@@ -249,7 +249,7 @@ const Palette = (() => {
       ...['chat', 'customize', 'cloud', 'scheduled', 'usage', 'settings'].map((v) => action(`Go to ${v === 'chat' ? 'code' : v}`, () => switchView(v))),
       action(`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} theme`, () => saveSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })),
       action(`${settings.showCli ? 'Hide' : 'Show'} CLI while working`, () => saveSettings({ showCli: !settings.showCli })),
-      ...settings.prompts.map((p) => action(`Prompt: ${p.name}`, () => { switchView('chat'); input.value = p.text; autosize(); input.focus(); })),
+      ...settings.prompts.map((p) => action(`Prompt: ${p.name}`, () => { switchView('chat'); Template.use(p.text); })),
       ...history.map((s) => action(s.title, () => openHistory(s), shortPath(s.cwd))),
       ...settings.recent.map((d) => action(`Folder: ${shortPath(d)}`, () => { newSession(); folder = d; refresh(); })),
       ...(settings.commands || []).map((c) => action(`/${c.name}`, () => { switchView('chat'); pickSlash(c); }, c.description)),

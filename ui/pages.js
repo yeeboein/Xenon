@@ -22,8 +22,36 @@ const Pages = (() => {
     render(again);
   };
   const installedCards = (list, act) => list.filter((p) => !/@builtin$/.test(p.id)).map((p) => card(p.id, `${p.scope || ''} ${p.version === 'unknown' ? '' : p.version || ''}`,
+    cost(p.id, ctx.cwd()),
     button(p.enabled ? 'Disable' : 'Enable', act(p.enabled ? 'disable' : 'enable', p.id)),
     /@synced$/.test(p.id) ? null : [button('Update', act('update', p.id)), button('Remove', act('uninstall', p.id), 'danger')]));
+
+  // Well-known MCP servers, added with one click. Sign-in happens on first use.
+  const CONNECTORS = [
+    ['github', 'GitHub', 'http', 'https://api.githubcopilot.com/mcp/'],
+    ['notion', 'Notion', 'http', 'https://mcp.notion.com/mcp'],
+    ['linear', 'Linear', 'http', 'https://mcp.linear.app/mcp'],
+    ['sentry', 'Sentry', 'http', 'https://mcp.sentry.dev/mcp'],
+    ['context7', 'Context7 library docs', 'http', 'https://mcp.context7.com/mcp'],
+    ['playwright', 'Playwright browser (needs Node)', 'stdio', 'npx -y @playwright/mcp@latest'],
+  ];
+
+  /** Plugins you can rate for yourself; the marketplaces publish no ratings. */
+  function stars(id) {
+    const mine = ctx.settings().pluginStars[id] || 0;
+    return h('span', { class: 'rate', title: 'Your rating' }, [1, 2, 3, 4, 5].map((n) => h('button', { class: n <= mine ? 'on' : '', onclick: async (e) => {
+      const row = e.currentTarget.parentElement;
+      await ctx.save({ pluginStars: { ...ctx.settings().pluginStars, [id]: n === mine ? 0 : n } });
+      row.replaceWith(stars(id));
+    } }, '★')));
+  }
+
+  const cost = (id, cwd) => button('Cost', async () => {
+    const text = await call('ext:details', { id, cwd });
+    const box = h('div', { class: 'sheet details' }, h('pre', {}, text), h('button', { onclick: () => box.remove() }, 'Close'));
+    $('#view-customize').append(box);
+    box.scrollIntoView({ block: 'nearest' });
+  });
 
   async function plugins(body) {
     body.append(h('p', { class: 'dim' }, 'Loading the plugin store…'));
@@ -42,12 +70,17 @@ const Pages = (() => {
     const ranked = [...data.available].sort((a, b) => (b.installCount || 0) - (a.installCount || 0));
     const fill = () => {
       const q = filter.value.toLowerCase();
-      const found = ranked.filter((p) => `${p.name} ${p.description}`.toLowerCase().includes(q));
+      const found = ranked.filter((p) => `${p.name} ${p.description}`.toLowerCase().includes(q) && (!category.value || p.category === category.value)
+        && (!rated.checked || ctx.settings().pluginStars[p.pluginId || p.name]));
       list.replaceChildren(...found.slice(0, count).map((p) => card(p.name,
-        `${p.description || ''}${p.installCount ? ` · ${p.installCount.toLocaleString()} installs` : ''}`,
-        button('Install', act('install', p.pluginId || p.name), 'primary'))));
+        `${p.category ? `${p.category} · ` : ''}${p.description || ''}${p.installCount ? ` · ${p.installCount.toLocaleString()} installs` : ''}`,
+        stars(p.pluginId || p.name), button('Install', act('install', p.pluginId || p.name), 'primary'))));
       more.hidden = found.length <= count;
     };
+    const category = h('select', {}, h('option', { value: '' }, 'All categories'), [...new Set(data.available.map((p) => p.category).filter(Boolean))].sort().map((c) => h('option', { value: c }, c)));
+    category.hidden = category.options.length < 2;
+    const rated = h('input', { type: 'checkbox' });
+    for (const el of [category, rated]) el.addEventListener('change', () => { count = 40; fill(); });
     filter.addEventListener('input', () => { count = 40; fill(); });
     more.addEventListener('click', () => { count += 60; fill(); });
     fill();
@@ -56,7 +89,12 @@ const Pages = (() => {
       data.error ? h('p', { class: 'note error' }, data.error) : '',
       h('h3', {}, 'Installed'),
       ...(installed.length ? installed : [h('p', { class: 'dim' }, 'Nothing installed yet. You can also ask in a chat: “make me a plugin that … and add it to Xenon”.')]),
-      h('h3', {}, 'Store'), filter, list, more,
+      installed.length ? h('div', { class: 'form' }, button('Update all', async () => {
+        const r = await call('ext:updateAll', cwd);
+        toast(r.failed.length ? `Updated ${r.updated}. Could not update: ${r.failed.join(', ')}` : `Updated ${r.updated} plugins. New sessions will pick this up.`);
+        render('customize');
+      })) : '',
+      h('h3', {}, 'Store'), filter, h('div', { class: 'form' }, category, h('label', {}, rated, ' Only ones I rated')), list, more,
       h('h3', {}, 'Marketplaces'),
       ...data.marketplaces.map((m) => card(m.name, m.repo || m.url || m.path || m.source,
         button('Remove', async () => { report(await call('ext:market', { action: 'remove', value: m.name, cwd }), 'Removed'); render('customize'); }, 'danger'))),
@@ -84,6 +122,14 @@ const Pages = (() => {
       data.error ? h('p', { class: 'note error' }, data.error) : '',
       ...(data.servers.length ? data.servers.map((s) => card(s.name, `${s.target} — ${s.status}`,
         button('Remove', async () => { report(await call('ext:mcpRemove', { name: s.name, cwd }), 'Removed'); render('customize'); }, 'danger'))) : [h('p', { class: 'dim' }, 'No servers yet.')]),
+      h('h3', {}, 'One-click connectors'),
+      ...CONNECTORS.map(([id, label, transport, target]) => {
+        const added = data.servers.some((s) => s.name === id);
+        return card(label, target, added ? h('span', { class: 'dim' }, 'Added') : button('Add', async () => {
+          report(await call('ext:mcpAdd', { server: { name: id, transport, target, scope: 'user', env: [], headers: [] }, cwd }), `Added ${label}. If it asks you to sign in, use /mcp in the Terminal.`);
+          render('customize');
+        }, 'primary'));
+      }),
       h('h3', {}, 'Add a server'), h('div', { class: 'form' }, name, transport, target, env, scope, button('Add', add, 'primary')),
     );
   }

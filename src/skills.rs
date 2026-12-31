@@ -104,6 +104,39 @@ pub fn install(root: &Path, from: &Path) -> Result<String, String> {
     Ok(name)
 }
 
+/// Switched-off skills live beside the others, where the CLI does not look.
+pub fn off_dir(root: &Path) -> PathBuf { root.with_file_name("skills-off") }
+
+/// Turn a skill on or off by moving its folder.
+pub fn switch(root: &Path, name: &str, on: bool) -> Result<(), String> {
+    let off = off_dir(root);
+    let (from, to) = if on { (off, root.to_path_buf()) } else { (root.to_path_buf(), off) };
+    let source = own(&from, name)?;
+    if to.join(name).exists() { return Err(format!("A skill called {name} is already there")); }
+    fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+    fs::rename(source, to.join(name)).map_err(|e| e.to_string())
+}
+
+/// Pack one skill into a single file to hand to someone.
+pub fn export(root: &Path, name: &str, file: &Path) -> Result<(), String> {
+    own(root, name)?;
+    let out = file.to_str().ok_or("That file name cannot be used")?;
+    let r = crate::project::run("tar", &["-czf", out, "--", name], root, &[], None);
+    if r.ok { Ok(()) } else { Err(r.err.trim().to_string()) }
+}
+
+/// Unpack a shared skill and list what is inside, to be added like a download.
+pub fn import(file: &Path, cache: &Path) -> Result<Vec<Value>, String> {
+    let into = cache.join("shared");
+    let _ = fs::remove_dir_all(&into);
+    fs::create_dir_all(&into).map_err(|e| e.to_string())?;
+    let from = file.to_str().ok_or("That file name cannot be used")?;
+    let r = crate::project::run("tar", &["-xzf", from, "--no-same-owner", "--no-same-permissions"], &into, &[], None);
+    if !r.ok { return Err(format!("Not a skill file: {}", r.err.trim().chars().take(200).collect::<String>())); }
+    let found = find(&into);
+    if found.is_empty() { Err("No skill in that file".into()) } else { Ok(found) }
+}
+
 /// The folder of one of your own skills.
 pub fn own(root: &Path, name: &str) -> Result<PathBuf, String> {
     let path = root.join(name);
@@ -131,6 +164,12 @@ mod tests {
         install(&mine, &repo).unwrap();
         assert!(!mine.join("demo/leak").exists());
         assert!(own(&mine, "../repo").is_err() && own(&mine, "demo").is_ok());
+        switch(&mine, "demo", false).unwrap();
+        assert!(own(&mine, "demo").is_err() && own(&off_dir(&mine), "demo").is_ok());
+        switch(&mine, "demo", true).unwrap();
+        let shared = tmp.join("demo.tar.gz");
+        export(&mine, "demo", &shared).unwrap();
+        assert_eq!(import(&shared, &tmp.join("cache")).unwrap()[0]["name"], "demo");
         let _ = fs::remove_dir_all(tmp);
     }
 }

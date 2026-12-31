@@ -2,6 +2,7 @@
 // Skills: the ones you have, and three ways to get more.
 const Skills = (() => {
   const OFFICIAL = 'anthropics/skills';
+  // Well-known servers. Sign-in happens in the command line the first time.
 
   const btn = (label, fn, cls) => h('button', {
     class: cls,
@@ -27,12 +28,21 @@ const Skills = (() => {
 
     const reload = async () => {
       const skills = await call('ext:skills', cwd);
+      const off = await call('skill:off');
+      const turn = (name, on) => async () => { await call('skill:switch', { name, on }); await reload(); };
       list.replaceChildren(...(skills.length ? skills.map((s) => h('div', { class: 'card' },
         h('div', {}, h('b', {}, s.name), h('small', {}, `${s.scope} · ${s.description}`)),
         s.scope === 'personal' ? [
+          btn('Turn off', turn(s.folder, false)),
+          cwd ? btn('Copy to project', async () => { await call('skill:toProject', { name: s.folder, cwd }); toast('Copied into this folder’s .claude/skills.'); await reload(); }) : null,
+          btn('Share', async () => { const file = await call('skill:export', s.folder); if (file) toast(`Saved ${file}`); }),
           btn('Edit', async () => editor(s.folder, await call('skill:read', s.folder))),
           btn('Remove', async () => { if (confirm(`Move the skill “${s.folder}” to the trash?`)) { await call('skill:remove', s.folder); await reload(); } }, 'danger'),
-        ] : null)) : [h('p', { class: 'dim' }, 'No skills yet. Add one below.')]));
+        ] : null)) : [h('p', { class: 'dim' }, 'No skills yet. Add one below.')]),
+      ...off.map((s) => {
+        const folder = String(s.path).split('/').pop();
+        return h('div', { class: 'card off' }, h('div', {}, h('b', {}, s.name), h('small', {}, `switched off · ${s.description}`)), btn('Turn on', turn(folder, true)));
+      }));
     };
 
     const close = () => { work.replaceChildren(); found.replaceChildren(); };
@@ -69,6 +79,13 @@ const Skills = (() => {
         h('div', { class: 'form' }, source, go(), btn('Cancel', close))));
     }
 
+    const fromFile = async () => {
+      const skills = await call('skill:import');
+      if (!skills) return;
+      close();
+      show(skills);
+    };
+
     const fromFolder = async () => {
       const dir = await call('folder:pick');
       if (!dir) return;
@@ -82,7 +99,7 @@ const Skills = (() => {
     return h('div', {},
       h('div', { class: 'choices' },
         btn('✦ Make a skill with Claude', make, 'choice'), btn('＋ Add skill code', () => editor(), 'choice'),
-        btn('⤓ Get from GitHub', fromGit, 'choice'), btn('▤ Add from a folder', fromFolder, 'choice')),
+        btn('⤓ Get from GitHub', fromGit, 'choice'), btn('▤ Add from a folder', fromFolder, 'choice'), btn('⇪ Open a shared skill', fromFile, 'choice')),
       work, found, list);
   }
 

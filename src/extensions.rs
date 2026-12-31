@@ -42,12 +42,30 @@ pub fn plugins(bin: &str, cwd: &Path) -> Value {
     let data: Value = serde_json::from_str(&list.out).unwrap_or(json!({}));
     let (installed, available) = if data.is_array() { (data, json!([])) } else { (data["installed"].clone(), data["available"].clone()) };
     let or_empty = |v: Value| if v.is_array() { v } else { json!([]) };
+    let markets = or_empty(serde_json::from_str(&market.out).unwrap_or(json!([])));
+    let mut available = or_empty(available);
+    add_categories(&mut available, &markets);
     json!({
         "installed": or_empty(installed),
-        "available": or_empty(available),
-        "marketplaces": or_empty(serde_json::from_str(&market.out).unwrap_or(json!([]))),
+        "available": available,
+        "marketplaces": markets,
         "error": if list.ok { "" } else { list.err.as_str() },
     })
+}
+
+/// The CLI leaves categories out, so read them from each marketplace's own file.
+fn add_categories(available: &mut Value, markets: &Value) {
+    let mut known = std::collections::HashMap::new();
+    for m in markets.as_array().into_iter().flatten() {
+        let (Some(name), Some(at)) = (m["name"].as_str(), m["installLocation"].as_str()) else { continue };
+        let file: Value = fs::read_to_string(Path::new(at).join(".claude-plugin/marketplace.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        for p in file["plugins"].as_array().into_iter().flatten() {
+            if let (Some(plugin), Some(category)) = (p["name"].as_str(), p["category"].as_str()) { known.insert(format!("{plugin}@{name}"), category.to_string()); }
+        }
+    }
+    for p in available.as_array_mut().into_iter().flatten() {
+        if let Some(category) = p["pluginId"].as_str().and_then(|id| known.get(id)) { p["category"] = json!(category); }
+    }
 }
 
 pub fn plugin_action(bin: &str, action: &str, id: &str, cwd: &Path) -> Result<Value, String> {
@@ -58,6 +76,26 @@ pub fn plugin_action(bin: &str, action: &str, id: &str, cwd: &Path) -> Result<Va
 pub fn market_action(bin: &str, action: &str, value: &str, cwd: &Path) -> Result<Value, String> {
     if !["add", "remove", "update"].contains(&action) { return Err("bad action".into()); }
     Ok(cli(bin, &["plugin", "marketplace", action, &arg(value)?], cwd).json())
+}
+
+/// What a plugin adds and roughly how many tokens it costs.
+pub fn details(bin: &str, id: &str, cwd: &Path) -> Result<Value, String> {
+    let r = cli(bin, &["plugin", "details", &arg(id)?], cwd);
+    if r.ok { Ok(json!(r.out.trim())) } else { Err(r.err.trim().chars().take(400).collect()) }
+}
+
+/// Refresh the marketplaces, then update every plugin you installed.
+pub fn update_all(bin: &str, cwd: &Path) -> Value {
+    let market = cli(bin, &["plugin", "marketplace", "update"], cwd);
+    let list: Value = serde_json::from_str(&cli(bin, &["plugin", "list", "--json"], cwd).out).unwrap_or(json!([]));
+    let (mut done, mut failed) = (0, Vec::new());
+    for p in list.as_array().into_iter().flatten() {
+        let id = p["id"].as_str().unwrap_or("");
+        // Built-in and account-synced plugins update themselves.
+        if id.is_empty() || id.ends_with("@builtin") || id.ends_with("@synced") { continue; }
+        if arg(id).is_ok_and(|i| cli(bin, &["plugin", "update", &i], cwd).ok) { done += 1; } else { failed.push(id.to_string()); }
+    }
+    json!({ "updated": done, "failed": failed, "market": market.ok })
 }
 
 pub fn mcp_list(bin: &str, cwd: &Path) -> Value {

@@ -359,6 +359,15 @@ input[type="color"] { width: 30px; height: 28px; padding: 2px; cursor: pointer; 
 .result summary { cursor: pointer; }
 .result pre { white-space: pre-wrap; margin: 8px 0 0; }
 
+/* ---------- skills and plugins ---------- */
+.card.off { opacity: .55; }
+.rate { display: inline-flex; flex: none; }
+.rate button { padding: 0 1px; border: 0; background: none; color: var(--faint); font-size: 13px; }
+.rate button.on { color: #e2b04a; }
+.details pre { white-space: pre-wrap; font-size: 12px; }
+#template-form { display: grid; gap: 8px; padding: 4px 4px 8px; }
+#template-form label { display: grid; gap: 3px; font-size: 12.5px; color: var(--dim); }
+
 /* ---------- composer ---------- */
 #composer-wrap { padding: 4px max(18px, calc(50% - 378px)) 14px; }
 #working { display: flex; align-items: center; gap: 10px; padding: 0 6px 8px; font-size: 13px; color: var(--accent); }
