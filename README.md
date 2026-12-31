@@ -69,7 +69,11 @@ it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 - Waybar module, screen region to prompt, ask from fuzzel or rofi
 - Accent colors that also recolor the mascot, icons and computer-use border
 - Scheduled tasks, tray icon, notifications, `Ctrl+Alt+Space` quick entry
-- Dark and light themes
+- Dark and light themes, or follow the KDE colours
+- Quote-reply, archive and multi-select, and a warning before sending secrets
+- CI status, several terminals, a list of running servers, replay export to video
+- Tasks that run on file changes or `git pull`, chain together and keep their results
+- `xenon .`, Dolphin's "Open in Xenon", KRunner, a panel widget and a pop-up question box
 
 ## Downloads
 
@@ -96,6 +100,10 @@ anything you can, so leave this off unless you are watching.
 
 ## Linux extras
 
+Open a folder with `xenon .`, or right-click it in Dolphin. In KRunner, type
+`claude` and your question while Xenon is running. Add the **Xenon** widget to a
+Plasma panel to see when Claude is working.
+
 Global hotkeys do not reach apps on most Wayland compositors, so bind these
 commands yourself:
 
@@ -119,8 +127,9 @@ For Waybar:
 
 ## Not included
 
-Chat history from the web app and voice input are not part of Xenon. Cloud sessions appear in the terminal panel rather
-than the chat view.
+Chat history from the claude.ai website is not part of Xenon. Cloud chats can be
+read in Xenon, but you reply to them in the terminal panel. There is no Flatpak:
+inside its sandbox Xenon could not run the `claude` command properly.
 
 ## Development
 
